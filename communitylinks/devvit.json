@@ -24,6 +24,12 @@
         "label": "Edit Whitelist",
         "helpText": "Semicolon-separated usernames who can edit boards without being moderators (case-insensitive)",
         "defaultValue": ""
+      },
+      "delayBoardDeletion": {
+        "type": "boolean",
+        "label": "Wait 24 hours before deleting removed boards",
+        "helpText": "Applies to all Community Links boards in this subreddit. Approve a removed board within 24 hours to keep the post and its edits. Boards still removed or marked as spam after 24 hours are permanently deleted.",
+        "defaultValue": false
       }
     }
   },
@@ -44,6 +50,13 @@
   "triggers": {
     "onModAction": "/internal/triggers/mod-action",
     "onAppUpgrade": "/internal/triggers/app-upgrade"
+  },
+  "scheduler": {
+    "tasks": {
+      "checkRemovedBoard": {
+        "endpoint": "/internal/scheduler/check-removed-board"
+      }
+    }
   },
   "scripts": {
     "dev": "node --experimental-strip-types ./tools/build.ts --watch",

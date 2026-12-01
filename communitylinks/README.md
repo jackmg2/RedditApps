@@ -50,6 +50,12 @@ From your subreddit's mod tools:
 
 ### For Moderators
 
+#### Temporarily remove a board to edit it
+
+In your subreddit's Community Links app settings, enable **Wait 24 hours before deleting removed boards**. The setting applies to every board in the subreddit and is off by default.
+
+With it enabled, remove the post using Reddit's moderation tools, edit the board, then **approve the post** within 24 hours to keep it and its edits. If the post is still removed or marked as spam at the check, Community Links permanently deletes it and clears its saved board data. Removing an approved post again starts a fresh 24 hours.
+
 #### **Edit Mode** (✏️ button)
 - **Click empty cells**: Add new links
 - **Click existing cells**: Edit link properties, add variants

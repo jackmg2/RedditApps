@@ -12,7 +12,8 @@ var ApiEndpoint = {
   OnPostCreate: "/internal/menu/post-create",
   OnFormCreateDashboard: "/internal/form/create-dashboard",
   OnModAction: "/internal/triggers/mod-action",
-  OnAppUpgrade: "/internal/triggers/app-upgrade"
+  OnAppUpgrade: "/internal/triggers/app-upgrade",
+  CheckRemovedBoard: "/internal/scheduler/check-removed-board"
 };
 
 // src/client/api.ts

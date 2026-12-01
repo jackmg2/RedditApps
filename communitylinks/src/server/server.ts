@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { context, media, reddit, redis, settings } from "@devvit/web/server";
+import {
+  context, media, type Post, reddit, redis, scheduler, settings, type TaskRequest,
+} from "@devvit/web/server";
 import type { PartialJsonValue, UiResponse } from "@devvit/web/shared";
 import { once } from "node:events";
 import {
@@ -83,6 +85,12 @@ async function onRequest(
     response = await onModAction(req);
   } else if (method === "POST" && url === ApiEndpoint.OnAppUpgrade) {
     response = await onAppUpgrade();
+  } else if (method === "POST" && url === ApiEndpoint.CheckRemovedBoard) {
+    const { data } = await readJSON<TaskRequest<{ postId: string; dueAt: number }>>(req);
+    if (isPostId(data?.postId) && Number.isFinite(data.dueAt)) {
+      await checkRemovedBoard(data.postId, true, data.dueAt);
+    }
+    response = {};
   } else {
     response = { error: "not found", status: 404 };
   }
@@ -484,13 +492,17 @@ async function onDeleteBoard(): Promise<DeleteResponse> {
   const { isModerator } = await checkEditorAccess();
   if (!isModerator) throw new Error("not authorized");
   const postId = getPostId();
-  await redis.del(getBoardKey(postId));
+  await redis.del(getBoardKey(postId), removalDeadlinesKey(postId));
   try {
     await reddit.remove(context.postId!, false);
   } catch {
     // Post removal failed; data already deleted
   }
   return { type: "delete" };
+}
+
+async function legacyIds(key: string, field: "pageIds" | "cellIds"): Promise<string[]> {
+  return ((await redis.hGet(key, field)) ?? "").split(",").filter(Boolean);
 }
 
 async function onMigrate(): Promise<MigrateResponse> {
@@ -500,8 +512,7 @@ async function onMigrate(): Promise<MigrateResponse> {
   const linkerKey = getBoardKey(postId);
 
   const boardId = (await redis.hGet(linkerKey, "id")) ?? newId();
-  const pageIdsStr = (await redis.hGet(linkerKey, "pageIds")) ?? "";
-  const pageIds = pageIdsStr.split(",").filter((s) => s.length > 0);
+  const pageIds = await legacyIds(linkerKey, "pageIds");
 
   const pages: Record<string, Page> = {};
   const cells: Record<string, Cell> = {};
@@ -509,8 +520,7 @@ async function onMigrate(): Promise<MigrateResponse> {
 
   for (const pageId of pageIds) {
     const pageKey = `page_${postId}_${pageId}`;
-    const cellIdsStr = (await redis.hGet(pageKey, "cellIds")) ?? "";
-    const cellIds = cellIdsStr.split(",").filter((s) => s.length > 0);
+    const cellIds = await legacyIds(pageKey, "cellIds");
 
     pages[pageId] = {
       id: pageId,
@@ -550,29 +560,88 @@ async function onMigrate(): Promise<MigrateResponse> {
 
 // ─── Mod-removal cleanup ────────────────────────────────────────────────────
 
-type ModActionPayload = {
+type BoardModAction = {
   action?: string;
+  actionedAt?: string;
   targetPost?: { id?: string };
-  modAction?: { action?: string; targetPost?: { id?: string } };
 };
+type ModActionPayload = BoardModAction & { modAction?: BoardModAction };
 
 // Mod-removal actions we mirror by permanently deleting our own post.
 const REMOVAL_ACTIONS = new Set(["removelink", "spamlink"]);
+const REMOVAL_GRACE_MS = 24 * 60 * 60 * 1000;
 
-// Permanently author-deletes a Linker post and clears its orphaned Redis data.
-// Shared by the live mod-action trigger and the on-upgrade backfill sweep.
-async function deleteLinkerPost(postId: string): Promise<void> {
-  if (!postId.startsWith("t3_")) return;
-  try {
-    const post = await reddit.getPostById(postId as `t3_${string}`);
-    await post.delete(); // author-delete — cannot be approved back
-  } catch (err) {
-    console.error(`deleteLinkerPost: delete failed for ${postId};`, err);
+function isPostId(id: string | undefined): id is `t3_${string}` {
+  return id?.startsWith("t3_") === true;
+}
+
+function removalDeadlinesKey(postId: string): string {
+  return `removalDeadlines_${postId}`;
+}
+
+async function deleteLinkerPost(post: Post, boardType: string): Promise<void> {
+  if (post.removedByCategory !== "deleted") await post.delete();
+  const boardKey = getBoardKey(post.id);
+  const keys = [boardKey, `whitelist_${post.id}`, removalDeadlinesKey(post.id)];
+  if (boardType === "hash") {
+    for (const pageId of await legacyIds(boardKey, "pageIds")) {
+      const pageKey = `page_${post.id}_${pageId}`;
+      const cellIds = await legacyIds(pageKey, "cellIds");
+      keys.push(pageKey, ...cellIds.map((id) => `cell_${post.id}_${id}`));
+    }
   }
-  try {
-    await redis.del(getBoardKey(postId), `whitelist_${postId}`);
-  } catch (err) {
-    console.error(`deleteLinkerPost: redis cleanup failed for ${postId};`, err);
+  await redis.del(...keys);
+}
+
+async function scheduleRemovalCheck(postId: string, dueAt: number): Promise<void> {
+  // Each removal keeps its own deadline so out-of-order triggers and upgrade
+  // backfills cannot overwrite a newer grace period with an older one.
+  await redis.zAdd(removalDeadlinesKey(postId), { member: String(dueAt), score: dueAt });
+  await scheduler.runJob({
+    name: "checkRemovedBoard",
+    data: { postId, dueAt },
+    runAt: new Date(dueAt),
+  });
+}
+
+async function checkRemovedBoard(
+  postId: `t3_${string}`,
+  useGracePeriod: boolean,
+  scheduledFor?: number,
+): Promise<void> {
+  const boardType = await redis.type(getBoardKey(postId));
+  if (boardType !== "string" && !(useGracePeriod && boardType === "hash")) return;
+  const deadlinesKey = removalDeadlinesKey(postId);
+  const [latest] = await redis.zRange(deadlinesKey, -1, -1);
+  const now = Date.now();
+  if (scheduledFor !== undefined && latest?.score !== scheduledFor) return;
+  if (latest && latest.score > now) {
+    if (scheduledFor !== undefined) await scheduleRemovalCheck(postId, latest.score);
+    return;
+  }
+
+  const post = await reddit.getPostById(postId);
+  const removed = post.removed || post.spam || post.removedByCategory === "moderator";
+  if (post.removedByCategory !== "deleted" && (post.approved || !removed)) {
+    await redis.zRemRangeByScore(deadlinesKey, 0, now);
+    return;
+  }
+
+  // Reddit may already know about a newer removal whose trigger is still in flight.
+  const dueAt = post.bannedAtUtc * 1000 + REMOVAL_GRACE_MS;
+  if (useGracePeriod && dueAt > now) {
+    await scheduleRemovalCheck(postId, dueAt);
+    return;
+  }
+  await deleteLinkerPost(post, boardType);
+}
+
+async function handleDelayedRemoval(postId: `t3_${string}`, removedAt: number): Promise<void> {
+  const dueAt = removedAt + REMOVAL_GRACE_MS;
+  if (dueAt > Date.now()) {
+    await scheduleRemovalCheck(postId, dueAt);
+  } else {
+    await checkRemovedBoard(postId, true);
   }
 }
 
@@ -586,15 +655,20 @@ async function onModAction(
   const postId = event.targetPost?.id;
 
   // This trigger fires for every mod action in the subreddit, so filter hard.
-  if (!action || !REMOVAL_ACTIONS.has(action) || !postId) {
+  if (!action || !REMOVAL_ACTIONS.has(action) || !isPostId(postId)) {
     return { status: 200 };
   }
 
   // Only act on our own Linker posts (those with a board in Redis).
-  const boardState = await getBoardState(postId);
-  if (!boardState) return { status: 200 };
+  const boardType = await redis.type(getBoardKey(postId));
+  if (boardType !== "string" && boardType !== "hash") return { status: 200 };
 
-  await deleteLinkerPost(postId);
+  if (await settings.get<boolean>("delayBoardDeletion")) {
+    const removedAt = Date.parse(event.actionedAt ?? "");
+    await handleDelayedRemoval(postId, Number.isFinite(removedAt) ? removedAt : Date.now());
+  } else if (boardType === "string") {
+    await deleteLinkerPost(await reddit.getPostById(postId), boardType);
+  }
   return { status: 200 };
 }
 
@@ -605,25 +679,37 @@ async function onAppUpgrade(): Promise<{ status: number }> {
   const subredditName = context.subredditName;
   if (!subredditName) return { status: 200 };
 
-  const ids = new Set<string>();
+  const removals = new Map<`t3_${string}`, number>();
   for (const type of ["removelink", "spamlink"] as const) {
     try {
       const actions = await reddit
         .getModerationLog({ subredditName, type, limit: 1000 })
         .all();
       for (const a of actions) {
-        if (a.target?.id) ids.add(a.target.id);
+        const id = a.target?.id;
+        if (isPostId(id)) {
+          removals.set(id, Math.max(removals.get(id) ?? 0, a.createdAt.getTime()));
+        }
       }
     } catch (err) {
       console.error(`onAppUpgrade: mod log fetch failed (${type});`, err);
     }
   }
 
-  for (const postId of ids) {
-    // Only our posts (those with a board in Redis); skips already-cleaned ones.
-    const boardState = await getBoardState(postId);
-    if (!boardState) continue;
-    await deleteLinkerPost(postId);
+  const delayed = await settings.get<boolean>("delayBoardDeletion");
+  for (const [postId, removedAt] of removals) {
+    try {
+      if (delayed) {
+        const boardType = await redis.type(getBoardKey(postId));
+        if (boardType === "string" || boardType === "hash") {
+          await handleDelayedRemoval(postId, removedAt);
+        }
+      } else {
+        await checkRemovedBoard(postId, false);
+      }
+    } catch (err) {
+      console.error(`onAppUpgrade: could not process removal for ${postId}`, err);
+    }
   }
 
   return { status: 200 };

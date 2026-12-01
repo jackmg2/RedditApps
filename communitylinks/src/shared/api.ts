@@ -186,6 +186,7 @@ export const ApiEndpoint = {
   OnFormCreateDashboard: "/internal/form/create-dashboard",
   OnModAction: "/internal/triggers/mod-action",
   OnAppUpgrade: "/internal/triggers/app-upgrade",
+  CheckRemovedBoard: "/internal/scheduler/check-removed-board",
 } as const;
 
 export type ApiEndpoint = (typeof ApiEndpoint)[keyof typeof ApiEndpoint];
