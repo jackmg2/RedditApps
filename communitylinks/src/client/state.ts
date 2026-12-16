@@ -5,6 +5,9 @@ export type AppState = {
   currentPageIndex: number;
   isEditMode: boolean;
   username: string;
+  subredditName: string;
+  memberCount: number | null;
+  joinStatus: "ready" | "pending" | "joined";
   isEditor: boolean;
   isModerator: boolean;
   isDirty: boolean;

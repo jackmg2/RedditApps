@@ -15,9 +15,8 @@ Make your pinned post an interactive community hub with an interactive links boa
 
 ## 🚀 What's New
 ### New post settings
-- **Manage the look & feel of your post**
-  - Hide title
-  - Move navigation arrows
+- Choose a header template and place or hide the navigation arrows.
+- Add a badge to a link and style its title and description independently.
 
 ### Animations
 - **Dynamic animations**: for a better feeling
@@ -57,19 +56,22 @@ In your subreddit's Community Links app settings, enable **Wait 24 hours before 
 With it enabled, remove the post using Reddit's moderation tools, edit the board, then **approve the post** within 24 hours to keep it and its edits. If the post is still removed or marked as spam at the check, Community Links permanently deletes it and clears its saved board data. Removing an approved post again starts a fresh 24 hours.
 
 #### **Edit Mode** (✏️ button)
-- **Click empty cells**: Add new links
+- **Click + in an empty cell** to choose a template. **Default** (the default) opens the link editor. **Join action** adds a button for joining the board’s subreddit. Use **+** on an existing cell to add another variant with either template.
+- **Join cells** have their own editor. Set the title, description, background color or picture, and button label and colors. The button defaults to **Join r/{subname}**, with the board’s subreddit name filled in. Use `{members}`, `{goal}`, and `{remaining}` in the description, for example “Just {remaining} more members to reach {goal}!”
+- Set an optional **Member goal** to show progress across the cell behind the centered text and button. Setting a new target captures the current Reddit member count. Later edits to the text or colors keep that starting count. Resize the cell with the grid arrows.
 - **Click existing cells**: Edit link properties, add variants
 - **🔄 Rotation button**: Cycle through A/B test variants  
 - **➕ Add button**: Create new variants for A/B testing
 - **🗑️ Delete button**: Remove variants (when multiple exist)
 - **← → ↑ ↓ Resize arrows**: Merge a cell with its neighbours to span several rows/columns (covered cells are cleared)
 - **📊 Analytics**: View comprehensive performance data
-- Open **⚙️ Settings** in edit mode. Under **Global settings**, you can hide page titles, the page count, or the entire header across this post. **Keep navigation arrows in the header** is checked by default. Uncheck it to move the arrows halfway down the left and right edges. Hiding the header moves the arrows there and unchecks and disables the checkbox. Showing the header again restores your previous choice.
+- Open **⚙️ Settings** in edit mode. Under **Header settings**, choose **Only current page title**, **All titles**, or **No header**. **All titles** shows the first three page titles as buttons. **More** opens a vertical list of the remaining pages.
+- Under **Navigation buttons**, choose **Navigation in header** with the current-title template, **Centered** for arrows halfway down the left and right edges, or **No navigation button**. When readers have neither titles to select nor arrows, editors can still switch pages from the edit toolbar.
 - Under **Current page settings**, edit the page title, background and foreground colors, or background image.
 
 #### **Page Management**
 - **Side arrows in edit mode**: Add pages before/after current page — a dialog asks for the page title and type (**link grid** or **event calendar**)
-- **Page navigation**: Users can swipe or click to browse pages
+- Readers can use the enabled arrows or select a page title to browse the board.
 - **Remove pages**: Delete button in toolbar (when multiple pages exist)
 
 #### **📅 Calendar Pages**
@@ -87,7 +89,7 @@ With it enabled, remove the post using Reddit's moderation tools, edit the board
 #### **Clean, Intuitive Interface**
 - **Click links**: Navigate instantly to external sites or subreddits
 - **Page navigation**: Browse multiple pages of organized links
-- **Info button**: View detailed descriptions when available
+- Descriptions appear beneath the link title or open from the **ⓘ** button in the cell’s top-left corner.
 - **Mobile-friendly**: Optimized layout for all devices
 
 ---
@@ -149,6 +151,10 @@ With it enabled, remove the post using Reddit's moderation tools, edit the board
 ## 🔧 Advanced Configuration
 
 ### Grid Customization
+
+- In **Edit Link**, enter badge text to show a pill in the top-right corner. Choose its text and background colors under **Badge settings**.
+- **Cell settings** control the image fit, blur, backdrop color and opacity, border, and dimensions. **Title settings** and **Description settings** control each text color and opacity.
+- Under **Info settings**, choose **Small** for equally sized title and description text or **Medium** for a larger title and more spacing. **Only around cell info** shows a full-width strip at the bottom, sized to the visible text and its padding. **Full cell** covers the entire cell.
 - 🎞️ **Play with animated GIFs**: Bring more life to your community (but don't abuse with them!)
 - **Dynamic sizing**: Add/remove rows and columns as needed
 - **Merged cells**: Make a link span several rows and/or columns to build more original layouts (e.g. a big "hero" link next to smaller ones)
@@ -180,6 +186,10 @@ I'm constantly improving based on moderator feedback.
 Feel free to reach me, u/jack_mg by chat message and suggest new features!
 
 ---
+
+## App update notifications
+
+The app checks for new releases daily. When an update is available, your mod team receives one modmail per announced version with release notes and a link to install it. To opt out, turn off **Notify moderators when updates are available** in this app's subreddit settings.
 
 ## You may also like
 

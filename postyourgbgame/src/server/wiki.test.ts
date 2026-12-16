@@ -9,7 +9,6 @@ function row(n: number, over: Partial<ListingRow> = {}): ListingRow {
     title: `Game ${n}`,
     uploaderName: 'alice',
     sizeBytes: 65536,
-    licence: 'MIT',
     cgbFlag: 0,
     createdAt: Date.UTC(2026, 9, 28),
     ...over,
@@ -26,9 +25,10 @@ test('renders one linked row per ROM', () => {
     [row(1, {title: 'Pipe | Dream', cgbFlag: 0xc0}), row(2, {cgbFlag: 0x80})],
     'homebrew',
   )
+  assert.ok(page.includes('| Game | Author | System | Size | Posted |'))
   assert.match(
     page,
-    /^\| \[Pipe \\\| Dream\]\(https:\/\/www\.reddit\.com\/r\/homebrew\/comments\/p1\/\) \| u\/alice \| GBC \| 64 KB \| MIT \| 2026-10-28 \|$/m,
+    /^\| \[Pipe \\\| Dream\]\(https:\/\/www\.reddit\.com\/r\/homebrew\/comments\/p1\/\) \| u\/alice \| GBC \| 64 KB \| 2026-10-28 \|$/m,
   )
   assert.match(page, /\| GB \/ GBC \|/)
   assert.match(page, /^2 ROMs\.$/m)

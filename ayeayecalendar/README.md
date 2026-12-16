@@ -35,6 +35,10 @@ When your events have been created, you can modify or remove them by clicking on
 * [X] Added possibility to add multiple calendars
 * [X] Live modification without refresh
 
+## App update notifications
+
+The app checks for new releases daily. When an update is available, your mod team receives one modmail per announced version with release notes and a link to install it. To opt out, turn off **Notify moderators when updates are available** in this app's subreddit settings.
+
 ## You may also like
 
 Other Reddit apps by the same author:
@@ -51,5 +55,6 @@ Other Reddit apps by the same author:
 * [Shoppit — Interactive shopping posts with clickable product pins](https://developers.reddit.com/apps/shoppit-app)
 
 ### Games & Fun
+* 🆕 [Play Game Boy games directly on Reddit](https://developers.reddit.com/apps/postyourgbgame)
+* [Rebbeat — A beat machine for your subreddit!](https://developers.reddit.com/apps/rebbeat-app)
 * [MIDI Mini Music — A playable instrument inside a Reddit post](https://developers.reddit.com/apps/midi-mini-music)
-* 🆕 [Rebbeat — A beat machine for your subreddit!](https://developers.reddit.com/apps/rebbeat-app)

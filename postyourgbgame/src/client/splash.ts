@@ -1,8 +1,9 @@
-import {context, requestExpandedMode} from '@devvit/web/client'
+import {navigateTo, requestExpandedMode} from '@devvit/web/client'
 import {apiPath, type RomMetaRsp} from '../shared/api.ts'
-import {isCgbAware, isCgbOnly} from '../shared/rom.ts'
+import {animateCover} from './animatedCover.ts'
 import {api} from './lib/api.ts'
-import {clear, el, formatBytes} from './lib/dom.ts'
+import {clear, el} from './lib/dom.ts'
+import {getPostId} from './lib/post.ts'
 
 // Inline feed view (spec §7.1): splash only — no WASM, no audio.
 const root = document.getElementById('app') as HTMLElement
@@ -12,14 +13,19 @@ type DraftMeta = Extract<RomMetaRsp, {state: 'draft'}>
 
 /** Set while the post waits for its ROM, so returning to it re-checks. */
 let waitingForRom = false
+let disposeCover: (() => void) | undefined
 
 async function init(quiet = false): Promise<void> {
+  const postId = getPostId(root)
+  if (!postId) return
   if (!quiet) {
     clear(root)
     root.append(el('p', {class: 'muted center'}, 'Loading…'))
   }
-  const rsp = await api<RomMetaRsp>('GET', apiPath.romMeta(context.postId))
+  const rsp = await api<RomMetaRsp>('GET', apiPath.romMeta(postId))
   if (quiet && rsp.ok && rsp.data.state === 'draft') return
+  disposeCover?.()
+  disposeCover = undefined
   clear(root)
   if (!rsp.ok) {
     root.append(
@@ -51,6 +57,15 @@ addEventListener('focus', () => {
   if (waitingForRom) void init(true)
 })
 
+function splashHeader(title: string, description: string): HTMLElement {
+  return el(
+    'header',
+    {},
+    el('h1', {}, title),
+    description ? el('p', {class: 'description muted'}, description) : null,
+  )
+}
+
 /** A post created from the menu whose author has not uploaded the ROM yet. */
 function renderDraft({
   title,
@@ -60,7 +75,7 @@ function renderDraft({
 }: DraftMeta): void {
   let action: HTMLElement
   if (isAuthor) {
-    action = el('button', {type: 'button', class: 'primary play'}, 'Upload ROM')
+    action = el('button', {type: 'button', class: 'primary'}, 'Upload ROM')
     action.addEventListener('click', ev =>
       requestExpandedMode(ev, 'upload', {title: 'Upload your ROM'}),
     )
@@ -75,17 +90,16 @@ function renderDraft({
     el(
       'article',
       {class: 'splash'},
+      splashHeader(title, description),
       el('div', {class: 'cover placeholder', 'aria-hidden': 'true'}, 'GB'),
       el(
         'div',
         {class: 'splash-info'},
-        el('h1', {}, title),
-        description ? el('p', {class: 'description'}, description) : null,
         isAuthor
           ? el(
               'p',
               {class: 'muted small'},
-              'Upload your .gb or .gbc file within an hour to make this post playable, or the post is removed. The ROM cannot be changed once uploaded.',
+              'Upload the required files within an hour to make this post playable. The game cannot be replaced after upload.',
             )
           : null,
         action,
@@ -94,52 +108,53 @@ function renderDraft({
   )
 }
 
-function render({meta, cover}: LiveMeta): void {
+function render({meta, cover, hasAnimation}: LiveMeta): void {
   const art = cover
-    ? el('img', {class: 'cover', alt: `${meta.title} screenshot`})
+    ? el('img', {class: 'cover', src: cover, alt: `Cover for ${meta.title}`})
     : el('div', {class: 'cover placeholder', 'aria-hidden': 'true'}, 'GB')
-  if (cover && art instanceof HTMLImageElement) art.src = cover
 
-  const badge = isCgbOnly(meta.cgbFlag)
-    ? 'Game Boy Color'
-    : isCgbAware(meta.cgbFlag)
-      ? 'Game Boy / Color'
-      : 'Game Boy'
-
-  const play = el('button', {type: 'button', class: 'primary play'}, '▶ Play')
+  const play = el('button', {type: 'button', class: 'primary'}, 'Play')
   play.addEventListener('click', ev =>
     requestExpandedMode(ev, 'player', {title: meta.title}),
   )
 
-  const description = meta.description
-    ? el('p', {class: 'description'}, meta.description)
+  const website = meta.sourceUrl
+    ? el(
+        'button',
+        {type: 'button', on: {click: () => navigateTo(meta.sourceUrl)}},
+        'Website',
+      )
     : null
+
+  const appLink = el(
+    'a',
+    {href: 'https://developers.reddit.com/apps/postyourgbgame'},
+    'PostYourGBGame',
+  )
+  appLink.addEventListener('click', ev => {
+    ev.preventDefault()
+    navigateTo(appLink.href)
+  })
 
   root.append(
     el(
       'article',
       {class: 'splash'},
+      splashHeader(meta.title, meta.description),
       art,
       el(
         'div',
         {class: 'splash-info'},
-        el('h1', {}, meta.title),
-        el(
-          'p',
-          {class: 'muted'},
-          `by u/${meta.uploaderName} · ${badge} · ${formatBytes(meta.sizeBytes)}`,
-        ),
-        description,
-        el(
-          'p',
-          {class: 'muted small'},
-          `Licence: ${meta.licence}`,
-          meta.sourceUrl ? ` · Source: ${meta.sourceUrl}` : '',
-        ),
-        play,
+        el('div', {class: 'splash-actions'}, play, website),
+        meta.requiresOriginalRom
+          ? el('p', {class: 'muted small'}, 'Original ROM required')
+          : null,
       ),
+      el('footer', {class: 'muted'}, 'by ', appLink),
     ),
   )
+  if (hasAnimation && art instanceof HTMLImageElement)
+    disposeCover = animateCover(meta.postId, art)
 }
 
 void init()

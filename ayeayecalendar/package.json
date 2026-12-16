@@ -5,6 +5,7 @@
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {
+    "test": "node --experimental-strip-types --test",
     "build": "node --experimental-strip-types ./tools/build.ts --minify",
     "deploy": "npm run build && devvit upload",
     "dev": "devvit playtest",
@@ -16,8 +17,8 @@
     "node": ">=22.6.0"
   },
   "dependencies": {
-    "@devvit/web": "0.15.4",
-    "devvit": "0.15.4"
+    "@devvit/web": "0.15.8",
+    "devvit": "0.15.8"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

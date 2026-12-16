@@ -37,7 +37,6 @@ function record(n: number, over: Partial<RomRecord> = {}): RomRecord {
     romId: `${sha.slice(-16)}abcd`,
     title: `Game ${n}`,
     description: '',
-    licence: 'MIT',
     sourceUrl: '',
     uploaderId: 't2_alice',
     uploaderName: 'alice',
@@ -90,6 +89,17 @@ test('store → attach → delete leaves nothing behind', async () => {
     k => k !== key.storageBytes && k !== key.users,
   )
   assert.deepEqual(left, [])
+})
+
+test('a duplicate lookup preserves another upload’s pending reservation', async () => {
+  const first = record(2)
+  await fake.impl.set(key.hash(first.sha256), first.romId)
+  assert.equal(await findDuplicate(first.sha256), '')
+  assert.equal(
+    await storeRom(record(2, {romId: 'second'}), 'AAAA', undefined),
+    false,
+  )
+  assert.equal(await fake.impl.get(key.hash(first.sha256)), first.romId)
 })
 
 test('duplicate hash is claimed once', async () => {

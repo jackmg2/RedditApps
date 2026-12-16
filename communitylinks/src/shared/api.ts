@@ -1,16 +1,38 @@
-export type LinkVariant = {
+export type LinkAppearance = {
+  cellBackgroundColor: string;
+  cellBackgroundOpacity: number;
+  badgeTextColor: string;
+  badgeBackgroundColor: string;
+  titleOpacity: number;
+  descriptionVisibility: "click" | "always";
+  descriptionColor: string;
+  descriptionOpacity: number;
+  infoSize: "small" | "medium";
+  infoBackgroundSize: "content" | "full";
+};
+
+export type CellTemplate = "classic" | "join";
+export type MemberGoal = { floor: number; target: number };
+
+export type LinkVariant = Partial<LinkAppearance> & {
   id: string;
+  template?: CellTemplate; // Older variants use the Classic template.
+  memberGoal?: MemberGoal;
+  buttonText?: string;
+  buttonBackgroundColor?: string;
+  buttonTextColor?: string;
   uri: string;
   title: string;
   image: string;
   imageStill?: string; // first frame of an animated `image`, used for the blurred backdrop
   fillCell?: boolean; // absent = fit the whole image
   textColor: string;
-  backgroundColor: string;
+  backgroundColor: string; // Information strip color, also used by older cells with blur disabled
   backgroundOpacity: number;
   noBlur?: boolean; // true = backgroundColor fills around the image instead of a blurred copy
   borderColor?: string; // absent = no border
   description: string;
+  badge?: string;
   clickCount: number;
 };
 
@@ -55,10 +77,16 @@ export type Page = {
   events?: Record<string, CalendarEvent>; // only when type === "calendar"
 };
 
+export type HeaderTemplate = "current" | "all" | "none";
+export type NavigationButtons = "header" | "centered" | "none";
+
 export type Board = {
   id: string;
   postId: string;
   pageIds: string[];
+  headerTemplate?: HeaderTemplate;
+  navigationButtons?: NavigationButtons;
+  // Older posts used individual header switches.
   hidePageCount?: boolean;
   hidePageTitles?: boolean;
   hideHeader?: boolean;
@@ -77,6 +105,8 @@ export type InitResponse = {
   username: string;
   isEditor: boolean;
   isModerator: boolean;
+  subredditName: string;
+  memberCount: number | null;
   needsMigration?: boolean;
 };
 
@@ -101,6 +131,9 @@ export type ClickRequest = {
 export type ClickResponse = {
   type: "click";
 };
+
+export type JoinResponse = { type: "joined"; memberCount: number | null };
+export type MemberCountResponse = { memberCount: number | null };
 
 export type ImpressionRequest = {
   cellIds: string[];
@@ -176,6 +209,8 @@ export const ApiEndpoint = {
   Init: "/api/init",
   Save: "/api/save",
   Click: "/api/click",
+  Join: "/api/join",
+  MemberCount: "/api/member-count",
   Impression: "/api/impression",
   Analytics: "/api/analytics",
   Settings: "/api/settings",
@@ -185,7 +220,9 @@ export const ApiEndpoint = {
   OnPostCreate: "/internal/menu/post-create",
   OnFormCreateDashboard: "/internal/form/create-dashboard",
   OnModAction: "/internal/triggers/mod-action",
+  OnAppInstall: "/internal/triggers/app-install",
   OnAppUpgrade: "/internal/triggers/app-upgrade",
+  CheckForUpdates: "/internal/scheduler/check-for-updates",
   CheckRemovedBoard: "/internal/scheduler/check-removed-board",
 } as const;
 

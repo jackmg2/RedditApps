@@ -16,13 +16,13 @@
     "test:types": "tsc --build",
     "test:unit": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test \"src/**/*.test.ts\"",
     "publish": "npm run clean && npm run build && devvit publish",
-    "watch": "sh -c 'trap \"kill 0\" exit; npm run build:client -- --watch=forever& npm run build:server -- --watch=forever& wait' --"
+    "watch": "node scripts/watch.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
-    "@devvit/web": "0.15.1",
-    "@types/node": "24.19.1",
-    "devvit": "0.15.1",
+    "@biomejs/biome": "2.6.9",
+    "@devvit/web": "0.15.8",
+    "@types/node": "24.19.2",
+    "devvit": "0.15.8",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
   },

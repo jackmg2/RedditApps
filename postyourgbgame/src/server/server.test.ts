@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
 import {createServer} from 'node:http'
 import type {AddressInfo, Server} from 'node:net'
 import {after, before, beforeEach, test} from 'node:test'
@@ -9,6 +10,7 @@ import {
   scheduler,
   settings,
 } from '@devvit/web/server'
+import {submitUpload} from '../client/upload/transfer.ts'
 import type {
   ErrorRsp,
   GetRomRsp,
@@ -16,8 +18,11 @@ import type {
   UploadReq,
   UploadRsp,
 } from '../shared/api.ts'
+import {limits, type PrefixRsp, type UploadConfigRsp} from '../shared/api.ts'
+import {makeBps} from '../test/bpsFixture.ts'
 import {FakeRedis} from '../test/fakeRedis.ts'
 import {makeRom, type RomSpec} from '../test/fixtures.ts'
+import {sha256Hex} from './rom/validate.ts'
 import {onReq} from './server.ts'
 import {draftMaxAgeMs, expireDraft, sweepStaleDrafts} from './service.ts'
 import {key} from './store/keys.ts'
@@ -188,7 +193,6 @@ function uploadBody(
   return {
     fileName: 'game.gb',
     sizeBytes: rom.length,
-    licence: 'MIT',
     sourceUrl: 'https://example.com/src',
     colourMode: 'auto',
     romBase64: Buffer.from(rom).toString('base64'),
@@ -290,6 +294,7 @@ test('upload makes the post playable and lists it on the wiki page', async () =>
   assert.ok(postUrl.includes(postId.slice(3)))
   assert.equal(await fake.impl.get(key.post(postId)), romId)
   assert.equal(fake.data.has(key.draft(postId)), false)
+  assert.equal(await fake.impl.hGet(key.romMeta(romId), 'licence'), undefined)
 
   ctx = {userId: 't2_bob', username: 'bob', postId}
   const meta = await call<RomMetaRsp>('GET', `/api/rom/${postId}/meta`)
@@ -299,6 +304,7 @@ test('upload makes the post playable and lists it on the wiki page', async () =>
   assert.equal(rom.json.romBase64, uploadBody().romBase64)
   assert.equal(rom.json.meta.title, 'My Game')
   assert.equal(rom.json.meta.uploaderName, 'alice')
+  assert.equal(rom.json.meta.sourceUrl, 'https://example.com/src')
   assert.equal('uploaderId' in rom.json.meta, false)
 
   const page = wiki.get('homebrew-roms') ?? ''
@@ -315,6 +321,184 @@ test('upload makes the post playable and lists it on the wiki page', async () =>
       permLevel: 1,
     },
   ])
+})
+
+test('older games remain playable without exposing their stored licence', async () => {
+  const {postId, romId} = await uploadAsMod()
+  await fake.impl.hSet(key.romMeta(romId), {licence: 'MIT'})
+  const preview = await call<RomMetaRsp>('GET', `/api/rom/${postId}/meta`)
+  assert.ok(preview.json.state === 'live')
+  assert.equal('licence' in preview.json.meta, false)
+  assert.equal(preview.json.meta.sourceUrl, 'https://example.com/src')
+  const game = await call<GetRomRsp>('GET', `/api/rom/${postId}`)
+  assert.equal(game.status, 200)
+  assert.equal(game.json.romBase64, uploadBody().romBase64)
+  assert.equal('licence' in game.json.meta, false)
+})
+
+// A 1×1 PNG, in the same data URL format as the browser's canvas output.
+const coverDataUrl =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AAAAAP8BBAEAeX5eMQAAAABJRU5ErkJggg=='
+
+// Two 1×1 frames alternating between black and white.
+const gif = Buffer.from(
+  '47494638396101000100800000000000ffffff21ff0b4e45545343415045322e300301000000' +
+    '21f904000a0000002c0000000001000100000202440100' +
+    '21f904000a0000002c00000000010001000002024c01003b',
+  'hex',
+)
+
+/** Container fixture for the server's MP4 track and length checks. */
+function mp4(handler = 'vide', size = 128): Buffer {
+  function box(type: string, data: Buffer): Buffer {
+    const header = Buffer.alloc(8)
+    header.writeUInt32BE(8 + data.length)
+    header.write(type, 4)
+    return Buffer.concat([header, data])
+  }
+  const ftyp = box('ftyp', Buffer.from('isom0000mp42'))
+  const hdlr = box(
+    'hdlr',
+    Buffer.concat([Buffer.alloc(8), Buffer.from(handler)]),
+  )
+  const moov = box('moov', box('trak', box('mdia', hdlr)))
+  const mdat = box('mdat', Buffer.alloc(size - ftyp.length - moov.length - 8))
+  return Buffer.concat([ftyp, moov, mdat])
+}
+
+test('a chosen cover appears in the post preview and is deleted with either type of game', async () => {
+  mods.add('alice')
+  for (const requireOriginalRom of [false, true]) {
+    appSettings = {requireOriginalRom}
+    const postId = await createPost()
+    ctx = {...ctx, postId}
+    const path = `/api/rom/${postId}`
+    const body = requireOriginalRom ? patchedBody() : uploadBody()
+    const damaged = Buffer.from(coverDataUrl.split(',')[1] ?? '', 'base64')
+    damaged.writeUInt32BE(0, damaged.length - 16) // corrupt the image-data checksum
+    const badCover = await call<ErrorRsp>('POST', `${path}/upload`, {
+      ...body,
+      coverDataUrl: `data:image/png;base64,${damaged.toString('base64')}`,
+    })
+    assert.equal(badCover.status, 400)
+    assert.equal(fake.data.has(key.post(postId)), false)
+    const uploaded = await call<UploadRsp>('POST', `${path}/upload`, {
+      ...body,
+      sourceUrl: '',
+      coverDataUrl,
+    })
+    assert.equal(uploaded.status, 200)
+    const meta = await call<RomMetaRsp>('GET', `${path}/meta`)
+    assert.ok(meta.json.state === 'live' && meta.json.meta.hasCover)
+    assert.equal(meta.json.cover, coverDataUrl)
+    assert.equal(meta.json.hasAnimation, false)
+    assert.equal((await call('GET', `${path}/animation`)).status, 404)
+    assert.equal(meta.json.meta.sourceUrl, '')
+    await call('POST', '/internal/trigger/post-delete', {postId, source: 1})
+    assert.equal(
+      await fake.impl.get(key.romCover(uploaded.json.romId)),
+      undefined,
+    )
+  }
+})
+
+test('animated covers keep their original bytes separate from the still, including on protected posts', async () => {
+  mods.add('alice')
+  for (const [type, bytes] of [
+    ['image/gif', gif],
+    ['video/mp4', mp4()],
+  ] as const) {
+    const requireOriginalRom = type === 'video/mp4'
+    appSettings = {requireOriginalRom}
+    const postId = await createPost()
+    ctx = {...ctx, postId}
+    const path = `/api/rom/${postId}`
+    const body = requireOriginalRom ? patchedBody() : uploadBody()
+    const base64 = bytes.toString('base64')
+    const uploaded = await call<UploadRsp>('POST', `${path}/upload`, {
+      ...body,
+      coverDataUrl,
+      animation: {type, base64},
+    })
+    assert.equal(uploaded.status, 200)
+    const meta = await call<RomMetaRsp>('GET', `${path}/meta`)
+    assert.ok(meta.json.state === 'live' && meta.json.hasAnimation)
+    assert.equal(meta.json.cover, coverDataUrl)
+    assert.ok(!JSON.stringify(meta.json).includes(base64))
+    const media = `data:${type};base64,${base64}`
+    assert.equal((await call('GET', `${path}/animation`)).json, media)
+    assert.equal(
+      Number(await fake.impl.get(key.storageBytes)),
+      body.romBase64.length + coverDataUrl.length + media.length,
+    )
+    ctx = {...ctx, postId: 't3_other'}
+    assert.equal((await call('GET', `${path}/animation`)).status, 403)
+    await call('POST', '/internal/trigger/post-delete', {postId, source: 1})
+    assert.equal(fake.data.has(key.romAnimation(uploaded.json.romId)), false)
+    assert.equal(await fake.impl.get(key.storageBytes), '0')
+  }
+})
+
+test('invalid, oversized or audio-only covers leave the draft available for a retry', async () => {
+  mods.add('alice')
+  const postId = await createPost()
+  ctx = {...ctx, postId}
+  const path = `/api/rom/${postId}/upload`
+  const body = uploadBody()
+  for (const [type, bytes] of [
+    ['image/gif', gif.subarray(0, -1)],
+    ['video/mp4', gif],
+    ['video/mp4', mp4('soun')],
+    ['video/mp4', mp4().subarray(0, -1)],
+    ['image/svg+xml', gif],
+    ['video/mp4', mp4('vide', limits.animationMaxBytes + 1)],
+  ] as const) {
+    const rsp = await call<ErrorRsp>('POST', path, {
+      ...body,
+      coverDataUrl,
+      animation: {type, base64: bytes.toString('base64')},
+    })
+    assert.equal(rsp.status, 400)
+    assert.equal(rsp.json.error, 'BAD_REQUEST')
+  }
+  const animation = {type: 'image/gif', base64: gif.toString('base64')}
+  assert.equal((await call('POST', path, {...body, animation})).status, 400)
+  assert.equal(fake.data.has(key.post(postId)), false)
+  assert.equal((await upload(postId)).status, 200)
+})
+
+test('a large cover alone can trigger a multipart upload without changing the ROM', async t => {
+  mods.add('alice')
+  appSettings = {maxRomSizeKB: 32}
+  const postId = await createPost()
+  ctx = {...ctx, postId}
+  const path = `/api/rom/${postId}`
+  const animation = {
+    type: 'video/mp4' as const,
+    base64: mp4('vide', 2 * 1024 * 1024).toString('base64'),
+  }
+  const body = uploadBody({}, {coverDataUrl, animation})
+  const fetchFromTest = globalThis.fetch
+  const requests: string[] = []
+  t.mock.method(globalThis, 'fetch', (input: string, opts?: RequestInit) => {
+    requests.push(input)
+    return fetchFromTest(new URL(input, serverURL), opts)
+  })
+  const uploaded = await submitUpload(postId, body)
+  assert.ok(uploaded.ok)
+  assert.deepEqual(requests, [
+    `${path}/upload/part`,
+    `${path}/upload/part`,
+    `${path}/upload`,
+  ])
+  assert.equal(
+    (await call<GetRomRsp>('GET', path)).json.romBase64,
+    body.romBase64,
+  )
+  assert.equal(
+    (await call('GET', `${path}/animation`)).json,
+    `data:video/mp4;base64,${animation.base64}`,
+  )
 })
 
 test('a ROM cannot be replaced once uploaded', async () => {
@@ -412,6 +596,237 @@ test('duplicates point at the existing post', async () => {
   assert.equal(rsp.json.error, 'REJECT_DUPLICATE')
   assert.ok(rsp.json.existingPostUrl?.includes(postId.slice(3)))
   assert.equal(fake.data.has(key.post(second)), false)
+})
+
+function patchedBody(
+  source: RomSpec = {},
+  target: RomSpec = {seed: 2},
+): UploadReq {
+  return uploadBody(source, {
+    patch: {
+      fileName: 'game.bps',
+      base64: makeBps(makeRom(source), makeRom(target)).toString('base64'),
+    },
+  })
+}
+
+test('protected posts store the patched game and require the original bytes on every play', async () => {
+  mods.add('alice')
+  appSettings = {requireOriginalRom: true}
+  const postId = await createPost()
+  ctx = {...ctx, postId}
+  const path = `/api/rom/${postId}`
+  const config = await call<UploadConfigRsp>('GET', `${path}/upload`)
+  assert.equal(config.json.requireOriginalRom, true)
+  assert.match(config.json.contentWarning, /BPS patch/)
+  const body = {
+    ...patchedBody({title: 'TETRIS'}),
+    fileName: 'private/folder/Tetris (USA, Rev 1).gb',
+  }
+  assert.equal((await call('POST', `${path}/upload`, uploadBody())).status, 400)
+  const wrongPatch = {...body, romBase64: uploadBody().romBase64}
+  assert.equal(
+    (await call<ErrorRsp>('POST', `${path}/upload`, wrongPatch)).json.error,
+    'REJECT_PATCH',
+  )
+  const uploaded = await call<UploadRsp>('POST', `${path}/upload`, body)
+  assert.equal(uploaded.status, 200, JSON.stringify(uploaded.json))
+  const target = uploadBody({seed: 2}).romBase64
+  assert.equal(await fake.impl.get(key.romBin(uploaded.json.romId)), target)
+  const meta = await call<RomMetaRsp>('GET', `${path}/meta`)
+  assert.ok(meta.json.state === 'live' && meta.json.meta.requiresOriginalRom)
+  assert.ok(
+    !JSON.stringify(meta.json).includes(sha256Hex(makeRom({title: 'TETRIS'}))),
+  )
+  const keys = [...fake.data.keys()]
+  appSettings = {}
+  for (const viewer of [{userId: 't2_bob', username: 'bob'}, {}]) {
+    ctx = {...viewer, postId}
+    const prompt = await call<ErrorRsp>('GET', path)
+    assert.equal(prompt.json.error, 'ORIGINAL_REQUIRED')
+    assert.ok(prompt.json.message.includes('Tetris (USA, Rev 1).gb'))
+    assert.ok(!prompt.json.message.includes('private/folder'))
+    for (const input of [
+      {romBase64: target},
+      {romBase64: Buffer.alloc(2 * 32768).toString('base64')},
+      {sha256: sha256Hex(makeRom({title: 'TETRIS'}))},
+    ]) {
+      const denied = await call<ErrorRsp>('POST', `${path}/verify`, input)
+      assert.equal(denied.json.error, 'ORIGINAL_MISMATCH')
+      assert.ok(!('romBase64' in denied.json))
+    }
+    assert.equal(
+      (
+        await call<GetRomRsp>('POST', `${path}/verify`, {
+          romBase64: body.romBase64,
+        })
+      ).json.romBase64,
+      target,
+    )
+    assert.equal((await call('GET', path)).status, 403)
+  }
+  assert.deepEqual([...fake.data.keys()], keys)
+  ctx = {postId: 't3_other'}
+  assert.equal(
+    (await call('POST', `${path}/verify`, {romBase64: body.romBase64})).status,
+    403,
+  )
+  removedPosts.add(postId)
+  ctx = {postId}
+  assert.equal(
+    (await call('POST', `${path}/verify`, {romBase64: body.romBase64})).status,
+    404,
+  )
+})
+
+test('publication mode changes cannot accidentally publish an original, and open posts stay open', async () => {
+  const {postId} = await uploadAsMod()
+  const second = await createPost()
+  ctx = {...ctx, postId: second}
+  assert.equal(
+    (await call('POST', `/api/rom/${second}/upload`, patchedBody())).status,
+    400,
+  )
+  appSettings = {
+    requireOriginalRom: true,
+    contentWarningText: 'Community warning',
+  }
+  const config = await call<UploadConfigRsp>('GET', `/api/rom/${second}/upload`)
+  assert.equal(config.json.contentWarning, 'Community warning')
+  assert.equal((await upload(second)).status, 400)
+  ctx = {...ctx, postId}
+  const open = await call<GetRomRsp>('GET', `/api/rom/${postId}`)
+  assert.equal(open.status, 200)
+  assert.equal(open.json.meta.requiresOriginalRom, false)
+})
+
+test('patch validation enforces both moderator lists, checks the output and deduplicates by result', async () => {
+  mods.add('alice')
+  const first = await createPost()
+  ctx = {...ctx, postId: first}
+  const source = {title: 'TETRIS'}
+  const target = {title: 'MYHACK'}
+  const body = patchedBody(source, target)
+  const path = `/api/rom/${first}/upload`
+  for (const spec of [source, target]) {
+    appSettings = {
+      requireOriginalRom: true,
+      extraBlockedHashes: sha256Hex(makeRom(spec)),
+    }
+    assert.equal(
+      (await call<ErrorRsp>('POST', path, body)).json.error,
+      'REJECT_HASH',
+    )
+    appSettings = {requireOriginalRom: true, extraBlockedTitles: spec.title}
+    assert.equal(
+      (await call<ErrorRsp>('POST', path, body)).json.error,
+      'REJECT_TITLE',
+    )
+  }
+  appSettings = {requireOriginalRom: true}
+  assert.equal(
+    (
+      await call<ErrorRsp>(
+        'POST',
+        path,
+        patchedBody(source, {...source, seed: 1}),
+      )
+    ).json.error,
+    'REJECT_TITLE',
+  )
+  assert.equal(
+    (await call<ErrorRsp>('POST', path, patchedBody(source, {logo: false})))
+      .json.error,
+    'REJECT_NOT_GB',
+  )
+  assert.equal(fake.data.has(key.post(first)), false)
+  assert.equal((await call('POST', path, body)).status, 200)
+  const second = await createPost()
+  ctx = {...ctx, postId: second}
+  const secondPath = `/api/rom/${second}/upload`
+  assert.equal(
+    (await call<ErrorRsp>('POST', secondPath, patchedBody({}, target))).json
+      .error,
+    'REJECT_DUPLICATE',
+  )
+  assert.equal(
+    (await call('POST', secondPath, patchedBody(source, {...target, seed: 5})))
+      .status,
+    200,
+  )
+})
+
+test('4 MiB originals and patches with a 3 MiB video fit the upload, Redis and verification limits', async t => {
+  mods.add('alice')
+  appSettings = {requireOriginalRom: true, maxRomSizeKB: 4096}
+  const postId = await createPost()
+  ctx = {...ctx, postId}
+  const path = `/api/rom/${postId}`
+  const source = {romSizeCode: 7}
+  const target = {...source, seed: 11}
+  const body = patchedBody(source, target)
+  body.coverDataUrl = coverDataUrl
+  body.animation = {
+    type: 'video/mp4',
+    base64: mp4('vide', limits.animationMaxBytes).toString('base64'),
+  }
+  const fetchFromTest = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (input: string, opts?: RequestInit) => {
+    if (typeof opts?.body === 'string') assert.ok(opts.body.length < 4_000_000)
+    return fetchFromTest(new URL(input, serverURL), opts)
+  })
+  // Interrupted uploads cannot borrow pieces from a different transfer.
+  const interrupted = await call('POST', `${path}/upload`, {
+    ...body,
+    romBase64: '',
+    patch: {fileName: 'x.bps', base64: ''},
+    animation: undefined,
+    transfer: {parts: 2, transferId: randomUUID()},
+  })
+  assert.equal(interrupted.status, 409)
+  const uploaded = await submitUpload(postId, body)
+  assert.ok(uploaded.ok, JSON.stringify(uploaded))
+  const id = uploaded.data.romId
+  assert.ok(fake.data.has(key.romBinTail(id)))
+  assert.ok(fake.data.has(key.romAnimationTail(id)))
+  assert.equal(
+    (await call('GET', `${path}/animation`)).json,
+    `data:video/mp4;base64,${body.animation.base64}`,
+  )
+  assert.ok(![...fake.data.keys()].some(k => k.includes(':part:')))
+  const original = Buffer.from(makeRom(source))
+  const prefix = original
+    .subarray(0, limits.verificationPartBytes)
+    .toString('base64')
+  const suffix = original
+    .subarray(limits.verificationPartBytes)
+    .toString('base64')
+  const verify = (romBase64: string, prefixReceipt?: string) =>
+    call<GetRomRsp>('POST', `${path}/verify`, {romBase64, prefixReceipt})
+  assert.equal((await verify(suffix)).status, 403)
+  assert.equal(
+    (await call('POST', `${path}/verify/prefix`, {romBase64: suffix})).status,
+    403,
+  )
+  const receipt = await call<PrefixRsp>('POST', `${path}/verify/prefix`, {
+    romBase64: prefix,
+  })
+  assert.equal(receipt.status, 200)
+  assert.equal((await verify(prefix, receipt.json.prefixReceipt)).status, 403)
+  ctx = {userId: 't2_other', postId}
+  assert.equal((await verify(suffix, receipt.json.prefixReceipt)).status, 403)
+  ctx = {userId: 't2_alice', postId}
+  const verified = await verify(suffix, receipt.json.prefixReceipt)
+  assert.equal(verified.status, 200)
+  assert.equal(
+    verified.json.romBase64,
+    Buffer.from(makeRom(target)).toString('base64'),
+  )
+  assert.equal((await verify(suffix, receipt.json.prefixReceipt)).status, 403)
+  await call('POST', '/internal/trigger/post-delete', {postId, source: 1})
+  assert.equal(fake.data.has(key.romBinTail(id)), false)
+  assert.equal(fake.data.has(key.romAnimation(id)), false)
+  assert.equal(fake.data.has(key.romAnimationTail(id)), false)
 })
 
 test('failed post creation stores nothing', async () => {

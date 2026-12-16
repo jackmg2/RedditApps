@@ -1,12 +1,11 @@
-import {context, exitExpandedMode, navigateTo} from '@devvit/web/client'
+import {exitExpandedMode, navigateTo} from '@devvit/web/client'
 import {
   apiPath,
   colourModes,
-  licences,
   limits,
+  maxPatchBytes,
   type UploadConfigRsp,
   type UploadReq,
-  type UploadRsp,
 } from '../shared/api.ts'
 import {
   type ColourMode,
@@ -27,7 +26,13 @@ import {
   modal,
   renderPlainText,
 } from './lib/dom.ts'
-import {captureCover} from './upload/cover.ts'
+import {getPostId} from './lib/post.ts'
+import {
+  type ChosenCover,
+  captureCover,
+  createCoverPicker,
+} from './upload/cover.ts'
+import {submitUpload} from './upload/transfer.ts'
 
 const root = document.getElementById('app') as HTMLElement
 
@@ -40,9 +45,11 @@ const colourLabels: {[M in ColourMode]: string} = {
 // Expanded view of a post created from the "Post a homebrew ROM" menu: the
 // post's author uploads its one and only ROM here.
 async function init(): Promise<void> {
+  const postId = getPostId(root)
+  if (!postId) return
   clear(root)
   root.append(el('p', {class: 'muted center'}, 'Loading…'))
-  const rsp = await api<UploadConfigRsp>('GET', apiPath.upload(context.postId))
+  const rsp = await api<UploadConfigRsp>('GET', apiPath.upload(postId))
   clear(root)
   if (!rsp.ok) {
     // 4xx: this post is not (or no longer) waiting for this user's ROM.
@@ -65,7 +72,7 @@ async function init(): Promise<void> {
     return
   }
   const config = rsp.data
-  if (await contentWarning(config)) renderForm(config)
+  if (await contentWarning(config)) renderForm(config, postId)
   else {
     root.append(
       el(
@@ -110,7 +117,14 @@ async function contentWarning(config: UploadConfigRsp): Promise<boolean> {
           {class: 'warning-text'},
           renderPlainText(config.contentWarning),
         ),
-        el('label', {class: 'check'}, check, ' I confirm the above'),
+        el(
+          'label',
+          {class: 'check'},
+          check,
+          config.requireOriginalRom
+            ? ' I have permission to upload these files and share the patched game.'
+            : ' I confirm the above',
+        ),
         el('div', {class: 'modal-actions'}, cancel, ok),
       )
     },
@@ -121,16 +135,18 @@ async function contentWarning(config: UploadConfigRsp): Promise<boolean> {
 
 type Picked = {file: File; bytes: Uint8Array; header: RomHeader | undefined}
 
-function renderForm(config: UploadConfigRsp): void {
+function renderForm(config: UploadConfigRsp, postId: string): void {
   let picked: Picked | undefined
 
   const file = el('input', {type: 'file', accept: '.gb,.gbc', required: true})
+  const patch = config.requireOriginalRom
+    ? el('input', {type: 'file', accept: '.bps', required: true})
+    : null
+  const cover = createCoverPicker()
   const fileInfo = el('div', {class: 'file-info'})
-  const licence = el('select')
-  for (const l of licences) licence.append(el('option', {}, l))
   const sourceUrl = el('input', {
     type: 'url',
-    placeholder: 'https://… (shown as plain text)',
+    placeholder: 'https://…',
   })
   sourceUrl.maxLength = limits.sourceUrlMax
   const colour = el('select')
@@ -148,10 +164,27 @@ function renderForm(config: UploadConfigRsp): void {
       clear(fileInfo)
       const f = file.files?.[0]
       if (!f) return
+      if (f.size > config.maxRomSizeKB * 1024) {
+        fileInfo.append(
+          el(
+            'p',
+            {class: 'error'},
+            'This ROM exceeds the community size limit.',
+          ),
+        )
+        return
+      }
       const bytes = new Uint8Array(await f.arrayBuffer())
+      if (file.files?.[0] !== f) return
       picked = {file: f, bytes, header: parseHeader(bytes)}
       renderFileInfo(fileInfo, picked, config)
-    })()
+    })().catch(() =>
+      showError(
+        status,
+        'Could not read the ROM. Please select it again.',
+        config,
+      ),
+    )
   })
 
   const form = el(
@@ -167,13 +200,21 @@ function renderForm(config: UploadConfigRsp): void {
     el(
       'label',
       {},
-      `ROM file (.gb or .gbc, max ${formatBytes(config.maxRomSizeKB * 1024)})`,
+      `${patch ? 'Unmodified original ROM' : 'ROM file'} (.gb or .gbc, max ${formatBytes(config.maxRomSizeKB * 1024)})`,
       file,
     ),
+    config.requireOriginalRom
+      ? el(
+          'p',
+          {class: 'muted small'},
+          'Players will see the original ROM filename when choosing their copy.',
+        )
+      : null,
     fileInfo,
-    el('label', {}, 'Licence of the ROM', licence),
-    el('label', {}, 'Source / project link (optional)', sourceUrl),
+    patch ? el('label', {}, 'BPS patch (.bps)', patch) : null,
+    el('label', {}, 'Project website (optional)', sourceUrl),
     el('label', {}, 'Colour mode', colour),
+    cover.element,
     status,
     el('div', {class: 'form-actions'}, submit),
   )
@@ -184,20 +225,45 @@ function renderForm(config: UploadConfigRsp): void {
       showError(status, 'Pick a ROM file first.', config)
       return
     }
+    if (submit.disabled) return
+    const selectedPatch = patch?.files?.[0]
+    if (
+      patch &&
+      (!selectedPatch ||
+        !/\.bps$/i.test(selectedPatch.name) ||
+        selectedPatch.size > maxPatchBytes(config.maxRomSizeKB * 1024))
+    ) {
+      showError(
+        status,
+        `Choose a .bps patch up to ${formatBytes(maxPatchBytes(config.maxRomSizeKB * 1024))}.`,
+        config,
+      )
+      return
+    }
     const selection = picked
     submit.disabled = true
     void upload(
+      postId,
       selection,
+      selectedPatch,
+      cover.selected(),
       {
-        licence: licence.value as UploadReq['licence'],
         sourceUrl: sourceUrl.value,
         colourMode: colour.value as ColourMode,
       },
       status,
       config,
-    ).finally(() => {
-      submit.disabled = false
-    })
+    )
+      .catch(() =>
+        showError(
+          status,
+          'Could not read or send the files. Please try again.',
+          config,
+        ),
+      )
+      .finally(() => {
+        submit.disabled = false
+      })
   })
 
   root.append(form)
@@ -278,16 +344,24 @@ function showError(
 }
 
 async function upload(
+  postId: string,
   picked: Picked,
-  fields: Pick<UploadReq, 'licence' | 'sourceUrl' | 'colourMode'>,
+  patch: File | undefined,
+  selectedCover: ChosenCover | undefined,
+  fields: Pick<UploadReq, 'sourceUrl' | 'colourMode'>,
   status: HTMLElement,
   config: UploadConfigRsp,
 ): Promise<void> {
   clear(status)
-  status.append(el('p', {class: 'muted'}, 'Capturing a cover screenshot…'))
-  const cover = picked.header?.logoOk
-    ? await captureCover(picked.bytes, fields.colourMode, picked.header.cgbFlag)
-    : undefined
+  let cover = selectedCover?.coverDataUrl
+  if (!cover && !patch && picked.header?.logoOk) {
+    status.append(el('p', {class: 'muted'}, 'Capturing a cover screenshot…'))
+    cover = await captureCover(
+      picked.bytes,
+      fields.colourMode,
+      picked.header.cgbFlag,
+    )
+  }
 
   clear(status)
   status.append(el('p', {class: 'muted'}, 'Uploading and checking the ROM…'))
@@ -296,12 +370,21 @@ async function upload(
     fileName: picked.file.name,
     sizeBytes: picked.bytes.length,
     romBase64: bytesToBase64(picked.bytes),
+    ...(patch
+      ? {
+          patch: {
+            fileName: patch.name,
+            base64: bytesToBase64(new Uint8Array(await patch.arrayBuffer())),
+          },
+        }
+      : {}),
     ...(cover && cover.length <= limits.coverMaxChars
       ? {coverDataUrl: cover}
       : {}),
+    animation: selectedCover?.animation,
     attested: true,
   }
-  const rsp = await api<UploadRsp>('POST', apiPath.upload(context.postId), body)
+  const rsp = await submitUpload(postId, body)
   if (!rsp.ok) {
     showError(status, rsp.error.message, config, {
       code: rsp.error.error,

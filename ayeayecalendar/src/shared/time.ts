@@ -44,11 +44,11 @@ export function isValidTimeZone(tz: string): boolean {
   }
 }
 
-export function todayStringInZone(tz?: string): string {
+export function todayStringInZone(tz?: string, now: Date = new Date()): string {
   try {
-    return new Date().toLocaleDateString("sv-SE", tz ? { timeZone: tz } : {}); // YYYY-MM-DD
+    return now.toLocaleDateString("sv-SE", tz ? { timeZone: tz } : {}); // YYYY-MM-DD
   } catch {
-    return new Date().toLocaleDateString("sv-SE");
+    return now.toLocaleDateString("sv-SE");
   }
 }
 
@@ -115,9 +115,41 @@ export function resolveEventInstants(
   const startMs = zonedTimeToEpochMs(event.dateBegin, beginMinutes, tz);
 
   const endMinutes = parseTimeToMinutes(event.hourEnd);
-  if (endMinutes === null) return { startMs, endMs: startMs + 60 * 60000 };
+  if (endMinutes === null) {
+    // A later end date includes that whole day, even across a clock change.
+    const endMs = event.dateEnd > event.dateBegin
+      ? zonedTimeToEpochMs(event.dateEnd, 24 * 60, tz) - 1
+      : startMs + 60 * 60000;
+    return { startMs, endMs };
+  }
 
   let endMs = zonedTimeToEpochMs(event.dateEnd, endMinutes, tz);
   if (endMs <= startMs) endMs += 24 * 60 * 60000; // overnight, e.g. 11 PM – 1 AM
   return { startMs, endMs };
+}
+
+export function isNowEvent(event: CalendarEvent, now: Date = new Date()): boolean {
+  const instants = resolveEventInstants(event);
+  if (instants) {
+    return now.getTime() >= instants.startMs && now.getTime() <= instants.endMs;
+  }
+
+  const today = todayStringInZone(event.timezone, now);
+  if (today < event.dateBegin || today > event.dateEnd) return false;
+
+  // Only the first and last dates are constrained by the optional times.
+  const start = parseTimeToMinutes(event.hourBegin);
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  if (today === event.dateBegin && start !== null && minutes < start) return false;
+  if (today !== event.dateEnd) return true;
+
+  const end = parseTimeToMinutes(event.hourEnd);
+  if (end === null) {
+    return event.dateBegin !== event.dateEnd || start === null || minutes <= start + 60;
+  }
+  // Zoned events with only an end time have no resolved start instant.
+  if (event.timezone && isValidTimeZone(event.timezone)) {
+    return now.getTime() <= zonedTimeToEpochMs(event.dateEnd, end, event.timezone);
+  }
+  return minutes <= end;
 }

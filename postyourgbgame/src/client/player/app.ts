@@ -2,8 +2,11 @@ import {
   apiPath,
   type GetRomRsp,
   type GetSaveRsp,
+  limits,
   type OkRsp,
+  type PrefixRsp,
   type RomPublicMeta,
+  type VerifyReq,
 } from '../../shared/api.ts'
 import {applyColourMode, runsInCgbMode} from '../../shared/rom.ts'
 import {api} from '../lib/api.ts'
@@ -43,6 +46,9 @@ const icons = {
   play: '\u25B6\uFE0E',
   sound: '\u{1F50A}',
   muted: '\u{1F507}',
+  palette: '\u{1F3A8}',
+  save: '\u{1F4BE}',
+  gamepad: '\u{1F3AE}',
 }
 
 export type PlayerOptions = {
@@ -62,6 +68,7 @@ class Player {
   readonly #input: InputState
   #bindings: KeyBindings = loadBindings()
 
+  #originalPrompt = ''
   #meta: RomPublicMeta | undefined
   #emu: Emulator | undefined
   #cgb = false
@@ -96,7 +103,9 @@ class Player {
   readonly #pauseBtn = el('button', {type: 'button', class: 'icon'})
   readonly #muteBtn = el('button', {type: 'button', class: 'icon'})
   readonly #speedBtn = el('button', {type: 'button'}, '1×')
-  readonly #paletteBtn = el('button', {type: 'button'}, 'Palette')
+  readonly #paletteBtn = this.#iconButton(icons.palette, 'Palette', () =>
+    this.#cyclePalette(),
+  )
   readonly #soundHint = el(
     'button',
     {type: 'button', class: 'sound-hint', hidden: true},
@@ -117,22 +126,86 @@ class Player {
   }
 
   async start(): Promise<void> {
-    this.#renderShell()
+    if (!this.#root.contains(this.#overlay)) this.#renderShell()
     this.#showOverlay('Loading…')
-    const [romRsp, core] = await Promise.all([
-      api<GetRomRsp>('GET', apiPath.rom(this.#opts.postId)),
-      loadCore().catch((err: unknown) => err as Error),
-    ])
+    const romRsp = await api<GetRomRsp>('GET', apiPath.rom(this.#opts.postId))
 
     if (!romRsp.ok) {
+      if (romRsp.error.error === 'ORIGINAL_REQUIRED') {
+        this.#originalPrompt = romRsp.error.message
+        this.#chooseOriginal()
+        return
+      }
       this.#showOverlay(romRsp.error.message, {
         label: 'Retry',
         action: () => void this.start(),
       })
       return
     }
-    this.#meta = romRsp.data.meta
-    const rom = base64ToBytes(romRsp.data.romBase64)
+    await this.#play(romRsp.data)
+  }
+
+  #chooseOriginal(error?: string): void {
+    this.#showOverlay(this.#originalPrompt)
+    if (error) this.#overlay.append(el('p', {role: 'alert'}, error))
+    const file = el('input', {
+      type: 'file',
+      accept: '.gb,.gbc',
+      'aria-label': this.#originalPrompt,
+    })
+    file.addEventListener('change', () => {
+      const original = file.files?.[0]
+      if (original)
+        void this.#verifyOriginal(original).catch(() =>
+          this.#chooseOriginal(
+            'Could not read the file. Please select it again.',
+          ),
+        )
+    })
+    this.#overlay.append(file)
+  }
+
+  async #verifyOriginal(file: File): Promise<void> {
+    const split = limits.verificationPartBytes
+    if (!file.size || file.size > 2 * split) {
+      this.#chooseOriginal('Choose an original Game Boy ROM of up to 4 MB.')
+      return
+    }
+    this.#showOverlay('Checking your original ROM…')
+    const postId = this.#opts.postId
+    const large = file.size > split
+    let prefixReceipt: string | undefined
+    if (large) {
+      const prefix = new Uint8Array(await file.slice(0, split).arrayBuffer())
+      const result = await api<PrefixRsp>(
+        'POST',
+        apiPath.verifyPrefix(postId),
+        {
+          romBase64: bytesToBase64(prefix),
+        } satisfies VerifyReq,
+      )
+      if (!result.ok) {
+        this.#chooseOriginal(result.error.message)
+        return
+      }
+      prefixReceipt = result.data.prefixReceipt
+    }
+    const bytes = new Uint8Array(
+      await file.slice(large ? split : 0).arrayBuffer(),
+    )
+    const result = await api<GetRomRsp>('POST', apiPath.verify(postId), {
+      romBase64: bytesToBase64(bytes),
+      ...(prefixReceipt ? {prefixReceipt} : {}),
+    } satisfies VerifyReq)
+    if (!result.ok) this.#chooseOriginal(result.error.message)
+    else await this.#play(result.data)
+  }
+
+  async #play(game: GetRomRsp): Promise<void> {
+    this.#showOverlay('Loading…')
+    const core = await loadCore().catch((err: unknown) => err as Error)
+    this.#meta = game.meta
+    const rom = base64ToBytes(game.romBase64)
 
     if (core instanceof Error) {
       console.error('core load failed;', core)
@@ -311,11 +384,7 @@ class Player {
       this.#muteBtn,
       this.#speedBtn,
       this.#paletteBtn,
-      el(
-        'button',
-        {type: 'button', on: {click: () => this.#saveState()}},
-        'Save',
-      ),
+      this.#iconButton(icons.save, 'Save', () => this.#saveState()),
       el(
         'button',
         {type: 'button', on: {click: () => this.#loadState()}},
@@ -323,11 +392,7 @@ class Player {
       ),
       touch
         ? null
-        : el(
-            'button',
-            {type: 'button', on: {click: () => void this.#keysModal()}},
-            'Keys',
-          ),
+        : this.#iconButton(icons.gamepad, 'Keys', () => void this.#keysModal()),
     )
     this.#pauseBtn.addEventListener('click', () => {
       this.#userPaused = this.#running
@@ -344,7 +409,6 @@ class Player {
       this.#speedBtn.textContent = `${this.#speed}×`
       this.#audio.resync()
     })
-    this.#paletteBtn.addEventListener('click', () => this.#cyclePalette())
     this.#soundHint.addEventListener('click', () => {
       void this.#audio.unlock().then(() => this.#updateSoundHint())
     })
@@ -359,6 +423,16 @@ class Player {
       el('footer', {class: 'player-foot'}, this.#status, this.#soundHint),
     )
     this.#root.append(playerEl)
+  }
+
+  #iconButton(
+    glyph: string,
+    label: string,
+    click: () => void,
+  ): HTMLButtonElement {
+    const btn = el('button', {type: 'button', class: 'icon', on: {click}})
+    this.#setIcon(btn, glyph, label)
+    return btn
   }
 
   /** Glyph-only button; the label goes to the tooltip and screen readers. */

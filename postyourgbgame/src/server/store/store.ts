@@ -1,9 +1,10 @@
 import {randomBytes} from 'node:crypto'
 import {redis} from '@devvit/web/server'
-import type {
-  RomPublicMeta,
-  StorageInfo,
-  ValidationNote,
+import {
+  limits,
+  type RomPublicMeta,
+  type StorageInfo,
+  type ValidationNote,
 } from '../../shared/api.ts'
 import type {ColourMode} from '../../shared/rom.ts'
 import {key} from './keys.ts'
@@ -61,7 +62,6 @@ export type RomRecord = {
   romId: string
   title: string
   description: string
-  licence: string
   sourceUrl: string
   uploaderId: string
   uploaderName: string
@@ -71,6 +71,13 @@ export type RomRecord = {
   /** Bytes this ROM costs in Redis (base64 + cover). */
   storedBytes: number
   sha256: string
+  original?: {
+    fileName: string
+    sha256: string
+    sizeBytes: number
+    prefixHash: string
+    suffixHash: string
+  }
   cartType: number
   cgbFlag: number
   sgbFlag: number
@@ -82,6 +89,8 @@ export type RomRecord = {
   createdAt: number
   colourMode: ColourMode
   hasCover: boolean
+  /** Stored data URL length, including the media type prefix. */
+  animationChars?: number
 }
 
 export function newRomId(sha256: string): string {
@@ -93,7 +102,6 @@ function toHash(r: RomRecord): {[field: string]: string} {
     romId: r.romId,
     title: r.title,
     description: r.description,
-    licence: r.licence,
     sourceUrl: r.sourceUrl,
     uploaderId: r.uploaderId,
     uploaderName: r.uploaderName,
@@ -102,6 +110,15 @@ function toHash(r: RomRecord): {[field: string]: string} {
     sizeBytes: `${r.sizeBytes}`,
     storedBytes: `${r.storedBytes}`,
     sha256: r.sha256,
+    ...(r.original
+      ? {
+          originalFileName: r.original.fileName,
+          originalSha256: r.original.sha256,
+          originalSize: String(r.original.sizeBytes),
+          prefixHash: r.original.prefixHash,
+          suffixHash: r.original.suffixHash,
+        }
+      : {}),
     cartType: `${r.cartType}`,
     cgbFlag: `${r.cgbFlag}`,
     sgbFlag: `${r.sgbFlag}`,
@@ -113,6 +130,7 @@ function toHash(r: RomRecord): {[field: string]: string} {
     createdAt: `${r.createdAt}`,
     colourMode: r.colourMode,
     hasCover: r.hasCover ? '1' : '0',
+    ...(r.animationChars ? {animationChars: String(r.animationChars)} : {}),
   }
 }
 
@@ -127,7 +145,6 @@ function fromHash(h: {[field: string]: string}): RomRecord | undefined {
     romId: h.romId,
     title: h.title ?? '',
     description: h.description ?? '',
-    licence: h.licence ?? '',
     sourceUrl: h.sourceUrl ?? '',
     uploaderId: h.uploaderId ?? '',
     uploaderName: h.uploaderName ?? '',
@@ -136,6 +153,17 @@ function fromHash(h: {[field: string]: string}): RomRecord | undefined {
     sizeBytes: Number(h.sizeBytes ?? 0),
     storedBytes: Number(h.storedBytes ?? 0),
     sha256: h.sha256 ?? '',
+    ...(h.originalSha256 !== undefined
+      ? {
+          original: {
+            fileName: h.originalFileName ?? '',
+            sha256: h.originalSha256,
+            sizeBytes: Number(h.originalSize),
+            prefixHash: h.prefixHash ?? '',
+            suffixHash: h.suffixHash ?? '',
+          },
+        }
+      : {}),
     cartType: Number(h.cartType ?? 0),
     cgbFlag: Number(h.cgbFlag ?? 0),
     sgbFlag: Number(h.sgbFlag ?? 0),
@@ -147,6 +175,7 @@ function fromHash(h: {[field: string]: string}): RomRecord | undefined {
     createdAt: Number(h.createdAt ?? 0),
     colourMode: mode === 'dmg' || mode === 'cgb' ? mode : 'auto',
     hasCover: h.hasCover === '1',
+    animationChars: Number(h.animationChars ?? 0),
   }
 }
 
@@ -156,7 +185,6 @@ export function publicMeta(r: RomRecord): RomPublicMeta {
     postId: r.postId,
     title: r.title,
     description: r.description,
-    licence: r.licence,
     sourceUrl: r.sourceUrl,
     uploaderName: r.uploaderName,
     createdAt: r.createdAt,
@@ -167,6 +195,7 @@ export function publicMeta(r: RomRecord): RomPublicMeta {
     sgbFlag: r.sgbFlag,
     colourMode: r.colourMode,
     hasCover: r.hasCover,
+    requiresOriginalRom: !!r.original,
   }
 }
 
@@ -180,8 +209,45 @@ export async function getRomIdForPost(
   return (await redis.get(key.post(postId))) || undefined
 }
 
-export async function getRomBin(romId: string): Promise<string | undefined> {
-  return (await redis.get(key.romBin(romId))) || undefined
+// Large cartridges and animations exceed Redis's single-request limit as base64.
+const binaryPartChars = 3 * 1024 * 1024
+
+async function storeBinary(
+  head: string,
+  tail: string,
+  data: string,
+): Promise<void> {
+  await redis.set(head, data.slice(0, binaryPartChars))
+  if (data.length > binaryPartChars)
+    await redis.set(tail, data.slice(binaryPartChars))
+}
+
+async function readBinary(
+  head: string,
+  tail: string,
+  chars: number,
+): Promise<string | undefined> {
+  const first = await redis.get(head)
+  if (!first) return
+  if (chars <= binaryPartChars) return first
+  const rest = await redis.get(tail)
+  return rest ? first + rest : undefined
+}
+
+export function getRomBin(rec: RomRecord): Promise<string | undefined> {
+  return readBinary(
+    key.romBin(rec.romId),
+    key.romBinTail(rec.romId),
+    4 * Math.ceil(rec.sizeBytes / 3),
+  )
+}
+
+export function getRomAnimation(rec: RomRecord): Promise<string | undefined> {
+  return readBinary(
+    key.romAnimation(rec.romId),
+    key.romAnimationTail(rec.romId),
+    rec.animationChars ?? 0,
+  )
 }
 
 export async function getRomCover(romId: string): Promise<string | undefined> {
@@ -195,11 +261,8 @@ export async function findDuplicate(
   const romId = await redis.get(key.hash(sha256))
   if (!romId) return
   const rom = await getRom(romId)
-  if (!rom) {
-    await redis.del(key.hash(sha256)) // stale pointer
-    return
-  }
-  return rom.postId
+  // Another upload can own the hash before its metadata write finishes.
+  return rom?.postId ?? ''
 }
 
 export async function countUserRoms(userId: string): Promise<number> {
@@ -234,20 +297,39 @@ export async function storeRom(
   rec: RomRecord,
   romBase64: string,
   cover: string | undefined,
+  animation?: string,
 ): Promise<boolean> {
-  await redis.set(key.hash(rec.sha256), rec.romId, {nx: true})
+  // An interrupted reservation expires. A successful write makes it permanent.
+  await redis.set(key.hash(rec.sha256), rec.romId, {
+    nx: true,
+    expiration: new Date(Date.now() + 5 * 60_000),
+  })
   if ((await redis.get(key.hash(rec.sha256))) !== rec.romId) return false
 
   try {
     await writeResult(async () => {
-      await redis.set(key.romBin(rec.romId), romBase64)
+      await storeBinary(
+        key.romBin(rec.romId),
+        key.romBinTail(rec.romId),
+        romBase64,
+      )
       if (cover) await redis.set(key.romCover(rec.romId), cover)
+      if (animation)
+        await storeBinary(
+          key.romAnimation(rec.romId),
+          key.romAnimationTail(rec.romId),
+          animation,
+        )
       await redis.hSet(key.romMeta(rec.romId), toHash(rec))
+      await redis.set(key.hash(rec.sha256), rec.romId)
     })
   } catch (err) {
     await redis.del(
       key.romBin(rec.romId),
+      key.romBinTail(rec.romId),
       key.romCover(rec.romId),
+      key.romAnimation(rec.romId),
+      key.romAnimationTail(rec.romId),
       key.romMeta(rec.romId),
       key.hash(rec.sha256),
     )
@@ -274,7 +356,6 @@ export async function attachPost(
     title: rec.title,
     uploaderName: rec.uploaderName,
     sizeBytes: rec.sizeBytes,
-    licence: rec.licence,
     cgbFlag: rec.cgbFlag,
     createdAt: rec.createdAt,
   }
@@ -295,7 +376,10 @@ export async function deleteRom(romId: string): Promise<RomRecord | undefined> {
 
   await redis.del(
     key.romBin(romId),
+    key.romBinTail(romId),
     key.romCover(romId),
+    key.romAnimation(romId),
+    key.romAnimationTail(romId),
     key.romMeta(romId),
     key.romSavers(romId),
   )
@@ -320,7 +404,6 @@ export type ListingRow = {
   title: string
   uploaderName: string
   sizeBytes: number
-  licence: string
   cgbFlag: number
   createdAt: number
 }
@@ -393,7 +476,12 @@ export async function getUserDraftPostId(
 /** Forgets a waiting post. Idempotent; returns the draft that was deleted. */
 export async function deleteDraft(postId: string): Promise<Draft | undefined> {
   const draft = await getDraft(postId)
-  await redis.del(key.draft(postId))
+  await redis.del(
+    key.draft(postId),
+    ...Array.from({length: limits.maxUploadParts}, (_, i) =>
+      key.uploadPart(postId, i),
+    ),
+  )
   await redis.zRem(key.drafts, [postId])
   if (draft && (await redis.get(key.userDraft(draft.authorId))) === postId)
     await redis.del(key.userDraft(draft.authorId))

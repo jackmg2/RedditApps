@@ -16,7 +16,7 @@ import {
   type ImpressionRequest,
   type ImpressionResponse,
   type InitResponse,
-  type LinkVariant,
+  type JoinResponse,
   type Page,
   type PageAnalytics,
   type ABTestInfo,
@@ -29,6 +29,8 @@ import {
   type UploadImageResponse,
   type MigrateResponse,
 } from "../shared/api.ts";
+import { isLinkEmpty, newLink } from "../shared/links.ts";
+import { checkForUpdates, ensureUpdateSchedule } from "./toolkit/updateNotifier.ts";
 
 export async function serverOnRequest(
   req: IncomingMessage,
@@ -37,6 +39,11 @@ export async function serverOnRequest(
   try {
     await onRequest(req, rsp);
   } catch (err) {
+    if (req.url === ApiEndpoint.Join) {
+      console.error("[Join] Could not process POST /api/join", err instanceof Error ? err.message : err);
+      writeJSON(500, { error: "Could not process the join request.", status: 500 }, rsp);
+      return;
+    }
     const msg = `server error; ${err instanceof Error ? err.stack : err}`;
     console.error(msg);
     writeJSON(500, { error: msg, status: 500 }, rsp);
@@ -63,6 +70,10 @@ async function onRequest(
     response = await onSave(req);
   } else if (method === "POST" && url === ApiEndpoint.Click) {
     response = await onClick(req);
+  } else if (method === "POST" && url === ApiEndpoint.Join) {
+    response = await onJoin(req);
+  } else if (method === "GET" && url === ApiEndpoint.MemberCount) {
+    response = { memberCount: await getMemberCount() };
   } else if (method === "POST" && url === ApiEndpoint.Impression) {
     response = await onImpression(req);
   } else if (method === "GET" && url === ApiEndpoint.Analytics) {
@@ -83,8 +94,11 @@ async function onRequest(
     response = await onMigrate();
   } else if (method === "POST" && url === ApiEndpoint.OnModAction) {
     response = await onModAction(req);
-  } else if (method === "POST" && url === ApiEndpoint.OnAppUpgrade) {
-    response = await onAppUpgrade();
+  } else if (method === "POST" && (url === ApiEndpoint.OnAppInstall || url === ApiEndpoint.OnAppUpgrade)) {
+    await ensureUpdateSchedule();
+    response = url === ApiEndpoint.OnAppUpgrade ? await onAppUpgrade() : {};
+  } else if (method === "POST" && url === ApiEndpoint.CheckForUpdates) {
+    response = await checkForUpdates("Community Links");
   } else if (method === "POST" && url === ApiEndpoint.CheckRemovedBoard) {
     const { data } = await readJSON<TaskRequest<{ postId: string; dueAt: number }>>(req);
     if (isPostId(data?.postId) && Number.isFinite(data.dueAt)) {
@@ -142,20 +156,6 @@ function newId(): string {
   return crypto.randomUUID();
 }
 
-function newLink(): LinkVariant {
-  return {
-    id: newId(),
-    uri: "",
-    title: "",
-    image: "",
-    textColor: "#FFFFFF",
-    backgroundColor: "#000000",
-    backgroundOpacity: 0.5,
-    description: "",
-    clickCount: 0,
-  };
-}
-
 function newCell(): Cell {
   return {
     id: newId(),
@@ -164,7 +164,7 @@ function newCell(): Cell {
     impressionCount: 0,
     variantImpressions: {},
     currentEditingIndex: 0,
-    links: [newLink()],
+    links: [newLink(newId())],
     weights: [1],
   };
 }
@@ -194,10 +194,6 @@ function createBoardState(postId: string, title: string): BoardState {
 }
 
 // ─── Permission helpers ───────────────────────────────────────────────────────
-
-function isLinkEmpty(link: LinkVariant): boolean {
-  return !link.uri && !link.title && !link.image;
-}
 
 async function checkEditorAccess(): Promise<{
   isEditor: boolean;
@@ -233,6 +229,16 @@ async function checkEditorAccess(): Promise<{
 
 // ─── Endpoint handlers ────────────────────────────────────────────────────────
 
+async function getMemberCount(): Promise<number | null> {
+  try {
+    const info = await reddit.getSubredditInfoByName(context.subredditName);
+    const count = info.subscribersCount;
+    return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : null;
+  } catch {
+    return null;
+  }
+}
+
 async function onInit(): Promise<InitResponse> {
   const postId = getPostId();
   const [boardState, { isEditor, isModerator }] = await Promise.all([
@@ -244,14 +250,40 @@ async function onInit(): Promise<InitResponse> {
     const keyType = await redis.type(getBoardKey(postId));
     needsMigration = keyType === "hash";
   }
+  const needsCount = isEditor || Object.values(boardState?.cells ?? {}).some((cell) =>
+    cell.links.some((link) => link.template === "join" && (link.memberGoal || link.description.includes("{members}"))));
   return {
     type: "init",
     boardState,
     username: context.username ?? "user",
+    subredditName: context.subredditName,
+    memberCount: needsCount ? await getMemberCount() : null,
     isEditor,
     isModerator,
     needsMigration,
   };
+}
+
+async function onJoin(req: IncomingMessage): Promise<JoinResponse | { status: number; error: string }> {
+  if (!context.userId) {
+    console.warn("[Join] POST /api/join requires a signed-in user (401)");
+    return { status: 401, error: "Sign in to join this community." };
+  }
+  const { cellId, linkId } = await readJSON<ClickRequest>(req);
+  const board = await getBoardState(getPostId());
+  const link = board?.cells[cellId]?.links?.find((variant) => variant.id === linkId);
+  if (link?.template !== "join") {
+    console.warn("[Join] Saved Join variant unavailable (404)", { postId: context.postId, cellId, linkId });
+    return { status: 404, error: "This Join cell is no longer available." };
+  }
+
+  try {
+    await reddit.subscribeToCurrentSubreddit();
+  } catch (err) {
+    console.error("[Join] reddit.subscribeToCurrentSubreddit failed", err instanceof Error ? err.message : err);
+    return { status: 503, error: "Reddit could not complete the join request." };
+  }
+  return { type: "joined", memberCount: await getMemberCount() };
 }
 
 async function onSave(req: IncomingMessage): Promise<SaveResponse> {

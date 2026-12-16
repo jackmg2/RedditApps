@@ -17,7 +17,13 @@
         <button id="prev-page" class="nav-btn" aria-label="Previous page" hidden>&#8249;</button>
         <div id="page-info">
           <h2 id="page-title"></h2>
-          <span id="page-count"></span>
+          <nav id="page-titles" aria-label="Board pages" hidden>
+            <div id="primary-titles"></div>
+            <details id="more-pages" hidden>
+              <summary>More</summary>
+              <div id="more-titles"></div>
+            </details>
+          </nav>
         </div>
         <button id="next-page" class="nav-btn" aria-label="Next page" hidden>&#8250;</button>
         <button id="edit-toggle" class="icon-btn hidden" title="Edit board">&#9998;</button>
@@ -27,6 +33,7 @@
       <div id="edit-toolbar" class="hidden">
         <button class="tool-btn add-page-btn" id="btn-add-page-before" title="Add page before">+</button>
         <div class="toolbar-center">
+          <select id="editor-page" aria-label="Page to edit" hidden></select>
           <button class="tool-btn" id="btn-edit-page" title="Settings" aria-label="Settings">&#9881;</button>
           <button class="tool-btn" id="btn-analytics" title="View analytics">&#128202;</button>
           <button class="tool-btn danger" id="btn-remove-page" title="Remove current page">&#128465;</button>

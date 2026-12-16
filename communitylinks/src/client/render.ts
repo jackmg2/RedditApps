@@ -1,26 +1,46 @@
 import { ApiEndpoint, type Cell, type ImpressionRequest } from "../shared/api.ts";
 import { apiPost } from "./api.ts";
 import { isCalendarPage, renderCalendar } from "./calendar.ts";
-import { appEl, editToolbarEl, gridEl, nextBtn, pageBackgroundEl, pageCountEl, pageTitleEl, prevBtn } from "./dom.ts";
-import { colorWithOpacity, currentPage, escHtml, getActiveLinks, getVariantIndex } from "./helpers.ts";
+import {
+  appEl, editorPageEl, editToolbarEl, gridEl, morePagesEl, moreTitlesEl, nextBtn,
+  pageBackgroundEl, pageTitleEl, pageTitlesEl, prevBtn, primaryTitlesEl,
+} from "./dom.ts";
+import { colorWithOpacity, currentPage, escHtml, getActiveLinks, getHeaderSettings, getLinkAppearance, getVariantIndex } from "./helpers.ts";
 import { computeLayout, type Placement } from "./layout.ts";
+import { renderJoinContent } from "./join.ts";
 import { state } from "./state.ts";
 
-export function renderPage(): void {
+export function renderPage(recordImpressions = true): void {
   if (!state) return;
   const page = currentPage();
-  const { board } = state.boardState;
+  const { board, pages } = state.boardState;
   const total = board.pageIds.length;
-  prevBtn.hidden = nextBtn.hidden = !page || total < 2;
+  const { template, navigation } = getHeaderSettings(board);
+  prevBtn.hidden = nextBtn.hidden = !page || total < 2 || navigation === "none";
   if (!page) return;
 
-  appEl.classList.toggle("header-hidden", board.hideHeader === true);
-  appEl.classList.toggle("side-arrows", board.hideHeader === true || board.arrowsInHeader === false);
-  pageTitleEl.hidden = board.hidePageTitles === true;
-  pageCountEl.hidden = board.hidePageCount === true;
+  appEl.classList.toggle("header-hidden", template === "none");
+  appEl.classList.toggle("side-arrows", navigation === "centered");
+  pageTitleEl.hidden = template !== "current";
   pageTitleEl.textContent = page.title;
-  pageCountEl.textContent =
-    total > 1 ? `${state.currentPageIndex + 1} / ${total}` : "";
+  pageTitlesEl.hidden = template !== "all";
+  morePagesEl.open = false;
+  if (template === "all") {
+    const buttons = board.pageIds.map((id, index) => {
+      const title = escHtml(pages[id]?.title || `Page ${index + 1}`);
+      return `<button type="button" class="page-tab" data-page-index="${index}" title="${title}"${id === page.id ? ' aria-current="page"' : ""}>${title}</button>`;
+    });
+    primaryTitlesEl.innerHTML = buttons.slice(0, 3).join("");
+    morePagesEl.hidden = total <= 3;
+    morePagesEl.classList.toggle("contains-current", state.currentPageIndex >= 3);
+    moreTitlesEl.innerHTML = buttons.slice(3).join("");
+  }
+  editorPageEl.hidden = !state.isEditMode || total < 2 || navigation !== "none" || template === "all";
+  if (!editorPageEl.hidden) {
+    editorPageEl.innerHTML = board.pageIds.map((id, index) =>
+      `<option value="${index}">${escHtml(pages[id]?.title || `Page ${index + 1}`)}</option>`).join("");
+    editorPageEl.value = String(state.currentPageIndex);
+  }
   prevBtn.disabled = state.currentPageIndex === 0;
   nextBtn.disabled = state.currentPageIndex === total - 1;
 
@@ -67,7 +87,7 @@ export function renderPage(): void {
 
   gridEl.innerHTML = `<div class="grid-layout" style="--grid-cols:${page.columns};--grid-rows:${layout.rows}">${colActionsHTML}${rowActionsHTML}${cellsHTML}</div>`;
 
-  if (!state.isEditMode) {
+  if (!state.isEditMode && recordImpressions) {
     const activeCellIds = layout.placements
       .map((p) => cells[p.cellId])
       .filter((c) => c && getActiveLinks(c).length > 0)
@@ -106,7 +126,7 @@ export function renderCellHTML(
 
   if (activeLinks.length === 0) {
     if (state?.isEditMode) {
-      return `<div class="cell empty" ${area} data-cell-id="${cell.id}" data-action="edit-cell">${resizeControls}</div>`;
+      return `<div class="cell empty" ${area} data-cell-id="${cell.id}" data-action="edit-cell"><button type="button" class="empty-add" aria-label="Add cell" title="Add cell">+</button>${resizeControls}</div>`;
     }
     return `<div class="cell empty" ${area}></div>`;
   }
@@ -120,39 +140,10 @@ export function renderCellHTML(
 
   const safeIdx = Math.min(linkIdx, cell.links.length - 1);
   const link = cell.links[safeIdx] ?? activeLinks[0]!;
-  const variantCount = activeLinks.length;
+  const variantCount = cell.links.length;
   const variantLabel =
     state?.isEditMode && variantCount > 1
       ? `<span class="variant-badge">${safeIdx + 1}/${variantCount}</span>`
-      : "";
-
-  const img = link.image
-    ? `<img class="cell-bg${link.fillCell ? " cell-bg-fill" : ""}" src="${escHtml(link.image)}" alt="" loading="lazy">`
-    : "";
-  let bg: string;
-  if (link.noBlur) {
-    bg = `<div class="cell-color-bg" style="background:${escHtml(link.backgroundColor)}"></div>${img}`;
-  } else if (link.image) {
-    bg = `<img class="cell-bg-blur" src="${escHtml(link.imageStill || link.image)}" alt="" aria-hidden="true" loading="lazy">
-       ${img}`;
-  } else {
-    bg = `<div class="cell-color-bg"></div>`;
-  }
-
-  // The inline border also replaces the edit-mode outline, so editors preview the real look.
-  const activeArea = link.borderColor
-    ? `style="${gridArea};border:2px solid ${escHtml(link.borderColor)}"`
-    : area;
-
-  const titleBar = link.title
-    ? `<div class="cell-title-bar" style="background-color: ${colorWithOpacity(link.backgroundColor, link.backgroundOpacity)}">
-         <span class="cell-title-text" style="color:${escHtml(link.textColor)}">${escHtml(link.title)}</span>
-       </div>`
-    : "";
-
-  const infoBtn =
-    link.description
-      ? `<button class="info-btn" data-action="info" data-description="${escHtml(link.description)}" title="Info">i</button>`
       : "";
 
   const editControls = state?.isEditMode
@@ -162,15 +153,51 @@ export function renderCellHTML(
          <button class="cell-edit-btn del-variant" data-action="del-variant" title="Delete variant">&times;</button>
        </div>`
     : "";
+  if (state && link.template === "join") {
+    return `<div class="cell active join-cell${state.isEditMode ? "" : " no-link"}" ${area} data-cell-id="${cell.id}" data-link-id="${link.id}">
+      ${renderJoinContent(link, state)}
+      <div class="cell-topline">${variantLabel}</div>${editControls}${resizeControls}
+    </div>`;
+  }
+  const appearance = getLinkAppearance(link);
+  const img = link.image
+    ? `<img class="cell-bg${link.fillCell ? " cell-bg-fill" : ""}" src="${escHtml(link.image)}" alt="" loading="lazy">`
+    : "";
+  const blur = link.image && !link.noBlur
+    ? `<img class="cell-bg-blur" src="${escHtml(link.imageStill || link.image)}" alt="" loading="lazy">`
+    : "";
+  const bg = `<div class="cell-color-bg" aria-hidden="true" style="background-color:${colorWithOpacity(appearance.cellBackgroundColor, 1)};opacity:${Number(appearance.cellBackgroundOpacity)}">${blur}</div>`;
+
+  // The inline border also replaces the edit-mode outline, so editors preview the real look.
+  const activeArea = link.borderColor
+    ? `style="${gridArea};border:2px solid ${escHtml(link.borderColor)}"`
+    : area;
+
+  const title = link.title
+    ? `<span class="cell-title-text" style="color:${colorWithOpacity(link.textColor, appearance.titleOpacity)}">${escHtml(link.title)}</span>`
+    : "";
+  const description = link.description && appearance.descriptionVisibility === "always"
+    ? `<span class="cell-description" style="color:${colorWithOpacity(appearance.descriptionColor, appearance.descriptionOpacity)}">${escHtml(link.description)}</span>`
+    : "";
+  const info = title || description
+    ? `<div class="cell-info${appearance.infoSize === "medium" ? " medium" : ""}${appearance.infoBackgroundSize === "full" ? " full" : ""}" style="background-color:${colorWithOpacity(link.backgroundColor, link.backgroundOpacity)}">
+         ${title}${description}</div>`
+    : "";
+
+  const infoBtn = link.description && appearance.descriptionVisibility === "click"
+    ? `<button class="info-btn" data-action="info" aria-label="Show description" title="Show description">i</button>`
+    : "";
+  const badge = link.badge
+    ? `<span class="cell-badge" style="color:${colorWithOpacity(appearance.badgeTextColor, 1)};background-color:${colorWithOpacity(appearance.badgeBackgroundColor, 1)}">${escHtml(link.badge)}</span>`
+    : "";
 
   const uri = link.uri;
   // Viewers only get the link cursor when clicking actually opens something.
   const noLink = !uri && !state?.isEditMode ? " no-link" : "";
   return `<div class="cell active${noLink}" ${activeArea} data-cell-id="${cell.id}" data-link-id="${link.id}" data-uri="${escHtml(uri)}">
-    ${bg}
-    ${titleBar}
-    ${infoBtn}
-    ${variantLabel}
+    ${bg}${img}
+    ${info}
+    <div class="cell-topline">${infoBtn}${variantLabel}${badge}</div>
     ${editControls}
     ${resizeControls}
   </div>`;

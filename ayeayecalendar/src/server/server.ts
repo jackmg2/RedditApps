@@ -23,6 +23,7 @@ import {
 import { isValidTimeZone, todayStringInZone } from "../shared/time.ts";
 import { once } from "node:events";
 import { createRemovalSync } from "./toolkit/removalSync.ts";
+import { checkForUpdates, ensureUpdateSchedule } from "./toolkit/updateNotifier.ts";
 
 export async function serverOnRequest(
   req: IncomingMessage,
@@ -76,7 +77,18 @@ async function onRequest(
     case ApiEndpoint.OnModAction:
       body = await removalSync.handleModAction(await readJSON(req));
       break;
+    case ApiEndpoint.CheckForUpdates:
+      if (req.method !== "POST") return writeJSON(405, {}, rsp);
+      body = await checkForUpdates("Aye Aye Calendar!");
+      break;
+    case ApiEndpoint.OnAppInstall:
     case ApiEndpoint.OnAppUpgrade:
+      if (req.method !== "POST") return writeJSON(405, {}, rsp);
+      await ensureUpdateSchedule();
+      if (endpoint === ApiEndpoint.OnAppInstall) {
+        body = {};
+        break;
+      }
       // Mod-log backfill can't see legacy calendars (no config<postId> key)
       // or removals past its window; the app-posts sweep covers those.
       await removalSync.handleAppUpgradeBackfill();

@@ -42,13 +42,13 @@ export function renderWikiPage(
     return `${lines.join('\n')}\n`
   }
   lines.push(
-    '| Game | Author | System | Size | Licence | Posted |',
-    '|:--|:--|:--|--:|:--|:--|',
+    '| Game | Author | System | Size | Posted |',
+    '|:--|:--|:--|--:|:--|',
   )
   for (const r of rows.slice(0, wikiRowLimit)) {
     const url = `https://www.reddit.com/r/${subredditName}/comments/${r.postId.replace(/^t3_/, '')}/`
     lines.push(
-      `| [${escapeCell(r.title) || 'Untitled'}](${url}) | u/${r.uploaderName} | ${system(r.cgbFlag)} | ${Math.max(1, Math.round(r.sizeBytes / 1024))} KB | ${escapeCell(r.licence)} | ${new Date(r.createdAt).toISOString().slice(0, 10)} |`,
+      `| [${escapeCell(r.title) || 'Untitled'}](${url}) | u/${r.uploaderName} | ${system(r.cgbFlag)} | ${Math.max(1, Math.round(r.sizeBytes / 1024))} KB | ${new Date(r.createdAt).toISOString().slice(0, 10)} |`,
     )
   }
   lines.push('')

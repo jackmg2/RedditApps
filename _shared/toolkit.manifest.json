@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "files": [
+    "modPermissions.ts",
+    "contentTracker.ts",
+    "removalSync.ts",
+    "postCreation.ts",
+    "updateNotifier.ts"
+  ]
+}

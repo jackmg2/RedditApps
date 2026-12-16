@@ -1,7 +1,11 @@
 export const appEl = document.getElementById("app") as HTMLDivElement;
 export const pageBackgroundEl = document.getElementById("page-background") as HTMLDivElement;
 export const pageTitleEl = document.getElementById("page-title") as HTMLHeadingElement;
-export const pageCountEl = document.getElementById("page-count") as HTMLSpanElement;
+export const pageTitlesEl = document.getElementById("page-titles") as HTMLElement;
+export const primaryTitlesEl = document.getElementById("primary-titles") as HTMLDivElement;
+export const morePagesEl = document.getElementById("more-pages") as HTMLDetailsElement;
+export const moreTitlesEl = document.getElementById("more-titles") as HTMLDivElement;
+export const editorPageEl = document.getElementById("editor-page") as HTMLSelectElement;
 export const prevBtn = document.getElementById("prev-page") as HTMLButtonElement;
 export const nextBtn = document.getElementById("next-page") as HTMLButtonElement;
 export const editToggleBtn = document.getElementById("edit-toggle") as HTMLButtonElement;

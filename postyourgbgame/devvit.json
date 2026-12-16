@@ -9,6 +9,9 @@
       "asUser": ["SUBMIT_POST"]
     }
   },
+  "marketingAssets": {
+    "icon": "assets/postyourgbgame.png"
+  },
   "post": {
     "dir": "public",
     "entrypoints": {
@@ -32,7 +35,7 @@
     "items": [
       {
         "label": "Post a homebrew ROM",
-        "description": "Create a post for a Game Boy ROM you made, then upload the ROM in it.",
+        "description": "Create a Game Boy post, then upload the files required by this community.",
         "location": "subreddit",
         "forUserType": "user",
         "endpoint": "/internal/menu/upload"
@@ -51,12 +54,16 @@
     "blocklist": "/internal/form/blocklist"
   },
   "triggers": {
+    "onAppInstall": "/internal/trigger/app-install",
     "onPostDelete": "/internal/trigger/post-delete",
     "onModAction": "/internal/trigger/mod-action",
     "onAppUpgrade": "/internal/trigger/app-upgrade"
   },
   "scheduler": {
     "tasks": {
+      "checkForUpdates": {
+        "endpoint": "/internal/scheduler/check-for-updates"
+      },
       "account-sweep": {
         "endpoint": "/internal/scheduler/account-sweep",
         "cron": "17 4 * * *"
@@ -109,6 +116,12 @@
         "helpText": "SHA-256, one per line.",
         "defaultValue": ""
       },
+      "requireOriginalRom": {
+        "type": "boolean",
+        "label": "Require original ROM to play",
+        "helpText": "New uploads require the original Game Boy ROM and a BPS patch. Each player must supply the same original to play. Changing this setting affects future uploads.",
+        "defaultValue": false
+      },
       "blockCommercialRoms": {
         "type": "boolean",
         "label": "Block ROMs that look commercial",
@@ -126,12 +139,21 @@
         "type": "paragraph",
         "label": "Content warning shown before every upload",
         "helpText": "Shown as plain text. Leave empty to use the built-in English text.",
-        "defaultValue": "Before you upload\n\nThis community hosts homebrew only — games and demos made by their authors and shared with permission.\n\nDo not upload:\n- Commercial or licensed games (Nintendo or third-party), including ROM hacks of them\n- Anything you did not create or do not have explicit permission to redistribute\n- Boot ROMs / BIOS files\n- Content that breaks Reddit's rules (hate, harassment, sexual content involving minors, etc.)\n\nUploads are checked automatically and reviewed by moderators. Infringing uploads are removed and may lead to a ban from this subreddit and a report to Reddit.\n\nBy continuing you confirm that you are the author of this ROM, or you have the author's permission to publish it here, and that it does not contain copyrighted code or assets you don't have rights to."
+        "defaultValue": ""
+      },
+      "updateNotifications": {
+        "type": "boolean",
+        "label": "Notify moderators when updates are available",
+        "helpText": "Send one modmail per new release with the changes and a link to update this app. Turn this off to stop notifications.",
+        "defaultValue": true
       }
     }
   },
   "scripts": {
     "dev": "npm run watch",
     "build": "npm run build"
+  },
+  "dev": {
+    "subreddit": "postyourgbgame_dev"
   }
 }

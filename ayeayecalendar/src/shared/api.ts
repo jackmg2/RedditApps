@@ -66,7 +66,9 @@ export const ApiEndpoint = {
   OnPostCreate: "/internal/menu/post-create",
   OnFormPostCreate: "/internal/form/post-create",
   OnModAction: "/internal/triggers/on-mod-action",
+  OnAppInstall: "/internal/triggers/on-app-install",
   OnAppUpgrade: "/internal/triggers/on-app-upgrade",
+  CheckForUpdates: "/internal/scheduler/check-for-updates",
 } as const;
 
 export type ApiEndpoint = (typeof ApiEndpoint)[keyof typeof ApiEndpoint];

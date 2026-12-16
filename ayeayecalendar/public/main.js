@@ -8,7 +8,9 @@ var ApiEndpoint = {
   OnPostCreate: "/internal/menu/post-create",
   OnFormPostCreate: "/internal/form/post-create",
   OnModAction: "/internal/triggers/on-mod-action",
-  OnAppUpgrade: "/internal/triggers/on-app-upgrade"
+  OnAppInstall: "/internal/triggers/on-app-install",
+  OnAppUpgrade: "/internal/triggers/on-app-upgrade",
+  CheckForUpdates: "/internal/scheduler/check-for-updates"
 };
 
 // src/client/state.ts
@@ -60,6 +62,7 @@ var EffectType;
   EffectType2[EffectType2["EFFECT_LOGIN_PROMPT"] = 15] = "EFFECT_LOGIN_PROMPT";
   EffectType2[EffectType2["EFFECT_PROMOTED_TELEMETRY"] = 16] = "EFFECT_PROMOTED_TELEMETRY";
   EffectType2[EffectType2["EFFECT_EXPOSE_EXPERIMENT"] = 17] = "EFFECT_EXPOSE_EXPERIMENT";
+  EffectType2[EffectType2["EFFECT_SHOW_WEB_VIEW"] = 18] = "EFFECT_SHOW_WEB_VIEW";
   EffectType2[EffectType2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
 })(EffectType || (EffectType = {}));
 
@@ -283,104 +286,6 @@ var FormFieldType;
   FormFieldType2[FormFieldType2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
 })(FormFieldType || (FormFieldType = {}));
 
-// node_modules/@devvit/protos/json/devvit/events/v1alpha/events.js
-var EventSource;
-(function(EventSource2) {
-  EventSource2[EventSource2["UNKNOWN_EVENT_SOURCE"] = 0] = "UNKNOWN_EVENT_SOURCE";
-  EventSource2[EventSource2["USER"] = 1] = "USER";
-  EventSource2[EventSource2["ADMIN"] = 2] = "ADMIN";
-  EventSource2[EventSource2["MODERATOR"] = 3] = "MODERATOR";
-  EventSource2[EventSource2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(EventSource || (EventSource = {}));
-var DeletionReason;
-(function(DeletionReason2) {
-  DeletionReason2[DeletionReason2["UNSPECIFIED_DELETION_REASON"] = 0] = "UNSPECIFIED_DELETION_REASON";
-  DeletionReason2[DeletionReason2["SPAM"] = 1] = "SPAM";
-  DeletionReason2[DeletionReason2["LEGAL"] = 2] = "LEGAL";
-  DeletionReason2[DeletionReason2["OTHER"] = 3] = "OTHER";
-  DeletionReason2[DeletionReason2["UNKNOWN"] = 4] = "UNKNOWN";
-  DeletionReason2[DeletionReason2["EXPLICIT_CONTENT"] = 5] = "EXPLICIT_CONTENT";
-  DeletionReason2[DeletionReason2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(DeletionReason || (DeletionReason = {}));
-
-// node_modules/@devvit/protos/json/devvit/reddit/v2alpha/postv2.js
-var CrowdControlLevel;
-(function(CrowdControlLevel2) {
-  CrowdControlLevel2[CrowdControlLevel2["OFF"] = 0] = "OFF";
-  CrowdControlLevel2[CrowdControlLevel2["LENIENT"] = 1] = "LENIENT";
-  CrowdControlLevel2[CrowdControlLevel2["MEDIUM"] = 2] = "MEDIUM";
-  CrowdControlLevel2[CrowdControlLevel2["STRICT"] = 3] = "STRICT";
-  CrowdControlLevel2[CrowdControlLevel2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(CrowdControlLevel || (CrowdControlLevel = {}));
-var DistinguishType;
-(function(DistinguishType2) {
-  DistinguishType2[DistinguishType2["NULL_VALUE"] = 0] = "NULL_VALUE";
-  DistinguishType2[DistinguishType2["ADMIN"] = 1] = "ADMIN";
-  DistinguishType2[DistinguishType2["GOLD"] = 2] = "GOLD";
-  DistinguishType2[DistinguishType2["GOLD_AUTO"] = 3] = "GOLD_AUTO";
-  DistinguishType2[DistinguishType2["YES"] = 4] = "YES";
-  DistinguishType2[DistinguishType2["SPECIAL"] = 5] = "SPECIAL";
-  DistinguishType2[DistinguishType2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(DistinguishType || (DistinguishType = {}));
-
-// node_modules/@devvit/protos/json/devvit/reddit/v2alpha/subredditv2.js
-var SubredditType;
-(function(SubredditType2) {
-  SubredditType2[SubredditType2["ARCHIVED"] = 0] = "ARCHIVED";
-  SubredditType2[SubredditType2["EMPLOYEES_ONLY"] = 1] = "EMPLOYEES_ONLY";
-  SubredditType2[SubredditType2["GOLD_ONLY"] = 2] = "GOLD_ONLY";
-  SubredditType2[SubredditType2["GOLD_RESTRICTED"] = 3] = "GOLD_RESTRICTED";
-  SubredditType2[SubredditType2["PRIVATE"] = 4] = "PRIVATE";
-  SubredditType2[SubredditType2["PUBLIC"] = 5] = "PUBLIC";
-  SubredditType2[SubredditType2["RESTRICTED"] = 6] = "RESTRICTED";
-  SubredditType2[SubredditType2["USER"] = 7] = "USER";
-  SubredditType2[SubredditType2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(SubredditType || (SubredditType = {}));
-var SubredditRating;
-(function(SubredditRating2) {
-  SubredditRating2[SubredditRating2["UNKNOWN_SUBREDDIT_RATING"] = 0] = "UNKNOWN_SUBREDDIT_RATING";
-  SubredditRating2[SubredditRating2["E"] = 1] = "E";
-  SubredditRating2[SubredditRating2["M1"] = 2] = "M1";
-  SubredditRating2[SubredditRating2["M2"] = 3] = "M2";
-  SubredditRating2[SubredditRating2["D"] = 4] = "D";
-  SubredditRating2[SubredditRating2["V"] = 5] = "V";
-  SubredditRating2[SubredditRating2["X"] = 6] = "X";
-  SubredditRating2[SubredditRating2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(SubredditRating || (SubredditRating = {}));
-var SubredditTypeV2;
-(function(SubredditTypeV22) {
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_UNSPECIFIED"] = 0] = "SUBREDDIT_TYPE_UNSPECIFIED";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_UNKNOWN"] = 1] = "SUBREDDIT_TYPE_UNKNOWN";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_ARCHIVED"] = 2] = "SUBREDDIT_TYPE_ARCHIVED";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_EMPLOYEES_ONLY"] = 3] = "SUBREDDIT_TYPE_EMPLOYEES_ONLY";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_GOLD_ONLY"] = 4] = "SUBREDDIT_TYPE_GOLD_ONLY";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_GOLD_RESTRICTED"] = 5] = "SUBREDDIT_TYPE_GOLD_RESTRICTED";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_PRIVATE"] = 6] = "SUBREDDIT_TYPE_PRIVATE";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_PUBLIC"] = 7] = "SUBREDDIT_TYPE_PUBLIC";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_RESTRICTED"] = 8] = "SUBREDDIT_TYPE_RESTRICTED";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_USER"] = 9] = "SUBREDDIT_TYPE_USER";
-  SubredditTypeV22[SubredditTypeV22["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(SubredditTypeV2 || (SubredditTypeV2 = {}));
-var SubredditRatingV2;
-(function(SubredditRatingV22) {
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_UNSPECIFIED"] = 0] = "SUBREDDIT_RATING_UNSPECIFIED";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_UNKNOWN"] = 1] = "SUBREDDIT_RATING_UNKNOWN";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_E"] = 2] = "SUBREDDIT_RATING_E";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_M1"] = 3] = "SUBREDDIT_RATING_M1";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_M2"] = 4] = "SUBREDDIT_RATING_M2";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_D"] = 5] = "SUBREDDIT_RATING_D";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_V"] = 6] = "SUBREDDIT_RATING_V";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_X"] = 7] = "SUBREDDIT_RATING_X";
-  SubredditRatingV22[SubredditRatingV22["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(SubredditRatingV2 || (SubredditRatingV2 = {}));
-
-// node_modules/@devvit/shared-types/shared/form.js
-var SettingScope;
-(function(SettingScope2) {
-  SettingScope2["Installation"] = "installation";
-  SettingScope2["App"] = "app";
-})(SettingScope || (SettingScope = {}));
-
 // node_modules/@devvit/client/index.js
 initWebViewMode();
 initUserProgress();
@@ -557,6 +462,13 @@ function isValidTimeZone(tz) {
     return false;
   }
 }
+function todayStringInZone(tz, now = /* @__PURE__ */ new Date()) {
+  try {
+    return now.toLocaleDateString("sv-SE", tz ? { timeZone: tz } : {});
+  } catch {
+    return now.toLocaleDateString("sv-SE");
+  }
+}
 function tzOffsetMinutes(epochMs, tz) {
   const dtf = new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
@@ -601,10 +513,33 @@ function resolveEventInstants(event) {
   if (beginMinutes === null) return null;
   const startMs = zonedTimeToEpochMs(event.dateBegin, beginMinutes, tz);
   const endMinutes = parseTimeToMinutes(event.hourEnd);
-  if (endMinutes === null) return { startMs, endMs: startMs + 60 * 6e4 };
+  if (endMinutes === null) {
+    const endMs2 = event.dateEnd > event.dateBegin ? zonedTimeToEpochMs(event.dateEnd, 24 * 60, tz) - 1 : startMs + 60 * 6e4;
+    return { startMs, endMs: endMs2 };
+  }
   let endMs = zonedTimeToEpochMs(event.dateEnd, endMinutes, tz);
   if (endMs <= startMs) endMs += 24 * 60 * 6e4;
   return { startMs, endMs };
+}
+function isNowEvent(event, now = /* @__PURE__ */ new Date()) {
+  const instants = resolveEventInstants(event);
+  if (instants) {
+    return now.getTime() >= instants.startMs && now.getTime() <= instants.endMs;
+  }
+  const today = todayStringInZone(event.timezone, now);
+  if (today < event.dateBegin || today > event.dateEnd) return false;
+  const start = parseTimeToMinutes(event.hourBegin);
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  if (today === event.dateBegin && start !== null && minutes < start) return false;
+  if (today !== event.dateEnd) return true;
+  const end = parseTimeToMinutes(event.hourEnd);
+  if (end === null) {
+    return event.dateBegin !== event.dateEnd || start === null || minutes <= start + 60;
+  }
+  if (event.timezone && isValidTimeZone(event.timezone)) {
+    return now.getTime() <= zonedTimeToEpochMs(event.dateEnd, end, event.timezone);
+  }
+  return minutes <= end;
 }
 
 // src/client/utils.ts
@@ -613,21 +548,6 @@ function todayString() {
 }
 function generateId() {
   return Math.random().toString(36).slice(2, 10);
-}
-function isNowEvent(event) {
-  const instants = resolveEventInstants(event);
-  if (instants) {
-    const now2 = Date.now();
-    return now2 >= instants.startMs && now2 <= instants.endMs;
-  }
-  const today = todayString();
-  if (event.dateBegin !== today) return false;
-  const beginMinutes = parseTimeToMinutes(event.hourBegin);
-  if (beginMinutes === null) return true;
-  const now = /* @__PURE__ */ new Date();
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const endMinutes = parseTimeToMinutes(event.hourEnd) ?? beginMinutes + 60;
-  return currentMinutes >= beginMinutes && currentMinutes <= endMinutes;
 }
 function sortEvents(events) {
   return [...events].sort((a, b) => {
@@ -786,8 +706,14 @@ function closeModal() {
   state.editingEventId = null;
 }
 modalCloseBtn.addEventListener("click", closeModal);
+var pressedBackdrop = false;
+modalOverlay.addEventListener("pointerdown", (e) => {
+  pressedBackdrop = e.target === modalOverlay;
+});
 modalOverlay.addEventListener("click", (e) => {
-  if (e.target === modalOverlay) closeModal();
+  if (pressedBackdrop && e.target === modalOverlay && document.elementFromPoint(e.clientX, e.clientY) === modalOverlay) {
+    closeModal();
+  }
 });
 eventsContainer.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-action]");

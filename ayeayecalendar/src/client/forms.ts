@@ -98,8 +98,17 @@ function closeModal(): void {
 }
 
 modalCloseBtn.addEventListener("click", closeModal);
+let pressedBackdrop = false;
+modalOverlay.addEventListener("pointerdown", (e) => {
+  pressedBackdrop = e.target === modalOverlay;
+});
 modalOverlay.addEventListener("click", (e) => {
-  if (e.target === modalOverlay) closeModal();
+  if (
+    pressedBackdrop && e.target === modalOverlay &&
+    document.elementFromPoint(e.clientX, e.clientY) === modalOverlay
+  ) {
+    closeModal();
+  }
 });
 
 // ---------------------------------------------------------------------------

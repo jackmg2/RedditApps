@@ -1,11 +1,12 @@
 import type { CalendarEvent } from "../shared/api.ts";
 import {
+  isNowEvent,
   parseTimeToMinutes,
   isValidTimeZone,
   resolveEventInstants,
 } from "../shared/time.ts";
 
-export { parseTimeToMinutes };
+export { isNowEvent, parseTimeToMinutes };
 
 export function todayString(): string {
   return new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD local
@@ -13,26 +14,6 @@ export function todayString(): string {
 
 export function generateId(): string {
   return Math.random().toString(36).slice(2, 10);
-}
-
-export function isNowEvent(event: CalendarEvent): boolean {
-  const instants = resolveEventInstants(event);
-  if (instants) {
-    const now = Date.now();
-    return now >= instants.startMs && now <= instants.endMs;
-  }
-
-  const today = todayString();
-  if (event.dateBegin !== today) return false;
-
-  const beginMinutes = parseTimeToMinutes(event.hourBegin);
-  if (beginMinutes === null) return true;
-
-  const now = new Date();
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const endMinutes = parseTimeToMinutes(event.hourEnd) ?? beginMinutes + 60;
-
-  return currentMinutes >= beginMinutes && currentMinutes <= endMinutes;
 }
 
 export function sortEvents(events: CalendarEvent[]): CalendarEvent[] {

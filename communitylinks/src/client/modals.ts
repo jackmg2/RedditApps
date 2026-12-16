@@ -1,6 +1,7 @@
-import type { PageType } from "../shared/api.ts";
+import { navigateTo } from "@devvit/web/client";
+import type { LinkVariant, PageType } from "../shared/api.ts";
 import { modalBody, modalCloseBtn, modalOverlay, modalTitle } from "./dom.ts";
-import { escHtml } from "./helpers.ts";
+import { colorWithOpacity, escHtml, getLinkAppearance } from "./helpers.ts";
 
 export function openModal(title: string): void {
   modalTitle.textContent = title;
@@ -81,12 +82,29 @@ export function showAddPageDialog(
   });
 }
 
-export function showInfoPopup(description: string): void {
+export function showInfoPopup(link: LinkVariant): void {
+  const { descriptionColor, descriptionOpacity } = getLinkAppearance(link);
   openModal("Info");
   modalBody.innerHTML = `
-    <p class="info-popup-text">${escHtml(description)}</p>
+    <p class="info-popup-text" style="color:${colorWithOpacity(descriptionColor, descriptionOpacity)}">${escHtml(link.description)}</p>
     <div class="form-buttons">
       <button class="btn-primary" id="info-close">Close</button>
     </div>`;
   document.getElementById("info-close")!.addEventListener("click", closeModal);
+}
+
+export function showJoinFallback(subredditName: string): void {
+  const name = escHtml(subredditName);
+  openModal(`Join r/${subredditName}`);
+  modalBody.innerHTML = `
+    <p class="confirm-msg">Joining from this cell was unavailable. You can join from the community page.</p>
+    <div class="form-buttons">
+      <button class="btn-cancel" id="join-close">Close</button>
+      <button class="btn-primary" id="join-open">Open r/${name}</button>
+    </div>`;
+  document.getElementById("join-close")!.addEventListener("click", closeModal);
+  document.getElementById("join-open")!.addEventListener("click", () => {
+    closeModal();
+    navigateTo(`https://www.reddit.com/r/${encodeURIComponent(subredditName)}/`);
+  });
 }

@@ -89,10 +89,20 @@ export function modal(
     }
     const box = el('div', {class: 'modal'}, build(close))
     backdrop.append(box)
-    if (opts.dismissable !== false)
-      backdrop.addEventListener('click', ev => {
-        if (ev.target === backdrop) close()
+    if (opts.dismissable !== false) {
+      let pressedBackdrop = false
+      backdrop.addEventListener('pointerdown', ev => {
+        pressedBackdrop = ev.target === backdrop
       })
+      backdrop.addEventListener('click', ev => {
+        if (
+          pressedBackdrop &&
+          ev.target === backdrop &&
+          document.elementFromPoint(ev.clientX, ev.clientY) === backdrop
+        )
+          close()
+      })
+    }
     document.body.append(backdrop)
   })
 }

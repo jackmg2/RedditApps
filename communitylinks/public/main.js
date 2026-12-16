@@ -3,6 +3,8 @@ var ApiEndpoint = {
   Init: "/api/init",
   Save: "/api/save",
   Click: "/api/click",
+  Join: "/api/join",
+  MemberCount: "/api/member-count",
   Impression: "/api/impression",
   Analytics: "/api/analytics",
   Settings: "/api/settings",
@@ -12,7 +14,9 @@ var ApiEndpoint = {
   OnPostCreate: "/internal/menu/post-create",
   OnFormCreateDashboard: "/internal/form/create-dashboard",
   OnModAction: "/internal/triggers/mod-action",
+  OnAppInstall: "/internal/triggers/app-install",
   OnAppUpgrade: "/internal/triggers/app-upgrade",
+  CheckForUpdates: "/internal/scheduler/check-for-updates",
   CheckRemovedBoard: "/internal/scheduler/check-removed-board"
 };
 
@@ -23,6 +27,7 @@ async function apiPost(endpoint, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body)
   });
+  if (!res.ok) throw new Error(`Request failed (${res.status})`);
   return res.json();
 }
 async function apiGet(endpoint) {
@@ -34,7 +39,11 @@ async function apiGet(endpoint) {
 var appEl = document.getElementById("app");
 var pageBackgroundEl = document.getElementById("page-background");
 var pageTitleEl = document.getElementById("page-title");
-var pageCountEl = document.getElementById("page-count");
+var pageTitlesEl = document.getElementById("page-titles");
+var primaryTitlesEl = document.getElementById("primary-titles");
+var morePagesEl = document.getElementById("more-pages");
+var moreTitlesEl = document.getElementById("more-titles");
+var editorPageEl = document.getElementById("editor-page");
 var prevBtn = document.getElementById("prev-page");
 var nextBtn = document.getElementById("next-page");
 var editToggleBtn = document.getElementById("edit-toggle");
@@ -108,6 +117,30 @@ var emitEffect = (effect, requestId) => {
     message.effect = effect;
   }
   parent.postMessage(message, "*");
+};
+var emitEffectWithResponse = (effect) => {
+  return new Promise((resolve) => {
+    const message = {
+      ...effect,
+      realtimeEffect: effect.realtime,
+      // to-do: remove deprecated field.
+      scope: WebViewInternalMessageScope.CLIENT,
+      type: webViewInternalMessageType
+    };
+    if (effect.showForm || effect.type === EffectType.EFFECT_CAN_RUN_AS_USER) {
+      message.effect = effect;
+    }
+    const id = crypto.randomUUID();
+    message.id = id;
+    const handleEffect = (event) => {
+      if (event.data?.type === "devvit-message" && event.data?.data?.id === id) {
+        resolve(event.data.data);
+        removeEventListener("message", handleEffect);
+      }
+    };
+    addEventListener("message", handleEffect);
+    parent.postMessage(message, "*");
+  });
 };
 
 // node_modules/@devvit/shared-types/user-progress.js
@@ -185,6 +218,14 @@ function webViewMode(mode) {
 
 // node_modules/@devvit/client/clientContext.js
 var context = globalThis.devvit?.context;
+
+// node_modules/@devvit/client/effects/login-prompt.js
+function showLoginPrompt() {
+  void emitEffect({
+    type: EffectType.EFFECT_LOGIN_PROMPT,
+    loginPrompt: {}
+  });
+}
 
 // node_modules/@devvit/shared-types/thing-navigation.js
 function resolveNavigationInput(thingOrUrl) {
@@ -283,6 +324,55 @@ var InvalidTokenError = class extends Error {
 };
 InvalidTokenError.prototype.name = "InvalidTokenError";
 
+// node_modules/@devvit/web-view-scripts/devvit-global.js
+function updateConsentStatus(consentStatus) {
+  if (!globalThis.devvit.appPermissionState)
+    return;
+  globalThis.devvit.appPermissionState.consentStatus = consentStatus;
+}
+
+// node_modules/@devvit/client/effects/run-as-user.js
+var canRunAsUser = async (event) => {
+  if (!event.isTrusted) {
+    console.error("CanRunAsUser effect ignored due to untrusted event");
+    throw new Error("Untrusted event");
+  }
+  const appPermissionState = devvit.appPermissionState;
+  if (!appPermissionState) {
+    return true;
+  }
+  if (appPermissionState.requestedScopes.length === 0) {
+    return false;
+  }
+  switch (appPermissionState.consentStatus) {
+    case ConsentStatus.REVOKED:
+      return false;
+    case ConsentStatus.GRANTED:
+      if (appPermissionState.requestedScopes.every((scope) => appPermissionState.grantedScopes.includes(scope))) {
+        return true;
+      }
+      break;
+    case ConsentStatus.CONSENT_STATUS_UNKNOWN:
+    case ConsentStatus.UNRECOGNIZED:
+      break;
+    default: {
+      appPermissionState.consentStatus;
+      break;
+    }
+  }
+  const response = await emitEffectWithResponse({
+    canRunAsUser: {
+      postId: devvit.context.postId,
+      appSlug: devvit.context.appName,
+      subredditId: devvit.context.subredditId
+    },
+    type: 11
+  });
+  if (response?.consentStatus)
+    updateConsentStatus(response.consentStatus.consentStatus);
+  return response?.consentStatus?.consentStatus === ConsentStatus.GRANTED;
+};
+
 // node_modules/@devvit/protos/json/devvit/ui/form_builder/v1alpha/type.js
 var FormFieldType;
 (function(FormFieldType2) {
@@ -297,103 +387,26 @@ var FormFieldType;
   FormFieldType2[FormFieldType2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
 })(FormFieldType || (FormFieldType = {}));
 
-// node_modules/@devvit/protos/json/devvit/events/v1alpha/events.js
-var EventSource;
-(function(EventSource2) {
-  EventSource2[EventSource2["UNKNOWN_EVENT_SOURCE"] = 0] = "UNKNOWN_EVENT_SOURCE";
-  EventSource2[EventSource2["USER"] = 1] = "USER";
-  EventSource2[EventSource2["ADMIN"] = 2] = "ADMIN";
-  EventSource2[EventSource2["MODERATOR"] = 3] = "MODERATOR";
-  EventSource2[EventSource2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(EventSource || (EventSource = {}));
-var DeletionReason;
-(function(DeletionReason2) {
-  DeletionReason2[DeletionReason2["UNSPECIFIED_DELETION_REASON"] = 0] = "UNSPECIFIED_DELETION_REASON";
-  DeletionReason2[DeletionReason2["SPAM"] = 1] = "SPAM";
-  DeletionReason2[DeletionReason2["LEGAL"] = 2] = "LEGAL";
-  DeletionReason2[DeletionReason2["OTHER"] = 3] = "OTHER";
-  DeletionReason2[DeletionReason2["UNKNOWN"] = 4] = "UNKNOWN";
-  DeletionReason2[DeletionReason2["EXPLICIT_CONTENT"] = 5] = "EXPLICIT_CONTENT";
-  DeletionReason2[DeletionReason2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(DeletionReason || (DeletionReason = {}));
-
-// node_modules/@devvit/protos/json/devvit/reddit/v2alpha/postv2.js
-var CrowdControlLevel;
-(function(CrowdControlLevel2) {
-  CrowdControlLevel2[CrowdControlLevel2["OFF"] = 0] = "OFF";
-  CrowdControlLevel2[CrowdControlLevel2["LENIENT"] = 1] = "LENIENT";
-  CrowdControlLevel2[CrowdControlLevel2["MEDIUM"] = 2] = "MEDIUM";
-  CrowdControlLevel2[CrowdControlLevel2["STRICT"] = 3] = "STRICT";
-  CrowdControlLevel2[CrowdControlLevel2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(CrowdControlLevel || (CrowdControlLevel = {}));
-var DistinguishType;
-(function(DistinguishType2) {
-  DistinguishType2[DistinguishType2["NULL_VALUE"] = 0] = "NULL_VALUE";
-  DistinguishType2[DistinguishType2["ADMIN"] = 1] = "ADMIN";
-  DistinguishType2[DistinguishType2["GOLD"] = 2] = "GOLD";
-  DistinguishType2[DistinguishType2["GOLD_AUTO"] = 3] = "GOLD_AUTO";
-  DistinguishType2[DistinguishType2["YES"] = 4] = "YES";
-  DistinguishType2[DistinguishType2["SPECIAL"] = 5] = "SPECIAL";
-  DistinguishType2[DistinguishType2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(DistinguishType || (DistinguishType = {}));
-
-// node_modules/@devvit/protos/json/devvit/reddit/v2alpha/subredditv2.js
-var SubredditType;
-(function(SubredditType2) {
-  SubredditType2[SubredditType2["ARCHIVED"] = 0] = "ARCHIVED";
-  SubredditType2[SubredditType2["EMPLOYEES_ONLY"] = 1] = "EMPLOYEES_ONLY";
-  SubredditType2[SubredditType2["GOLD_ONLY"] = 2] = "GOLD_ONLY";
-  SubredditType2[SubredditType2["GOLD_RESTRICTED"] = 3] = "GOLD_RESTRICTED";
-  SubredditType2[SubredditType2["PRIVATE"] = 4] = "PRIVATE";
-  SubredditType2[SubredditType2["PUBLIC"] = 5] = "PUBLIC";
-  SubredditType2[SubredditType2["RESTRICTED"] = 6] = "RESTRICTED";
-  SubredditType2[SubredditType2["USER"] = 7] = "USER";
-  SubredditType2[SubredditType2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(SubredditType || (SubredditType = {}));
-var SubredditRating;
-(function(SubredditRating2) {
-  SubredditRating2[SubredditRating2["UNKNOWN_SUBREDDIT_RATING"] = 0] = "UNKNOWN_SUBREDDIT_RATING";
-  SubredditRating2[SubredditRating2["E"] = 1] = "E";
-  SubredditRating2[SubredditRating2["M1"] = 2] = "M1";
-  SubredditRating2[SubredditRating2["M2"] = 3] = "M2";
-  SubredditRating2[SubredditRating2["D"] = 4] = "D";
-  SubredditRating2[SubredditRating2["V"] = 5] = "V";
-  SubredditRating2[SubredditRating2["X"] = 6] = "X";
-  SubredditRating2[SubredditRating2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(SubredditRating || (SubredditRating = {}));
-var SubredditTypeV2;
-(function(SubredditTypeV22) {
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_UNSPECIFIED"] = 0] = "SUBREDDIT_TYPE_UNSPECIFIED";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_UNKNOWN"] = 1] = "SUBREDDIT_TYPE_UNKNOWN";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_ARCHIVED"] = 2] = "SUBREDDIT_TYPE_ARCHIVED";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_EMPLOYEES_ONLY"] = 3] = "SUBREDDIT_TYPE_EMPLOYEES_ONLY";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_GOLD_ONLY"] = 4] = "SUBREDDIT_TYPE_GOLD_ONLY";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_GOLD_RESTRICTED"] = 5] = "SUBREDDIT_TYPE_GOLD_RESTRICTED";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_PRIVATE"] = 6] = "SUBREDDIT_TYPE_PRIVATE";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_PUBLIC"] = 7] = "SUBREDDIT_TYPE_PUBLIC";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_RESTRICTED"] = 8] = "SUBREDDIT_TYPE_RESTRICTED";
-  SubredditTypeV22[SubredditTypeV22["SUBREDDIT_TYPE_USER"] = 9] = "SUBREDDIT_TYPE_USER";
-  SubredditTypeV22[SubredditTypeV22["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(SubredditTypeV2 || (SubredditTypeV2 = {}));
-var SubredditRatingV2;
-(function(SubredditRatingV22) {
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_UNSPECIFIED"] = 0] = "SUBREDDIT_RATING_UNSPECIFIED";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_UNKNOWN"] = 1] = "SUBREDDIT_RATING_UNKNOWN";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_E"] = 2] = "SUBREDDIT_RATING_E";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_M1"] = 3] = "SUBREDDIT_RATING_M1";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_M2"] = 4] = "SUBREDDIT_RATING_M2";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_D"] = 5] = "SUBREDDIT_RATING_D";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_V"] = 6] = "SUBREDDIT_RATING_V";
-  SubredditRatingV22[SubredditRatingV22["SUBREDDIT_RATING_X"] = 7] = "SUBREDDIT_RATING_X";
-  SubredditRatingV22[SubredditRatingV22["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
-})(SubredditRatingV2 || (SubredditRatingV2 = {}));
-
-// node_modules/@devvit/shared-types/shared/form.js
-var SettingScope;
-(function(SettingScope2) {
-  SettingScope2["Installation"] = "installation";
-  SettingScope2["App"] = "app";
-})(SettingScope || (SettingScope = {}));
+// node_modules/@devvit/client/effects/show-toast.js
+function showToast(textOrToast) {
+  let toast;
+  if (textOrToast instanceof Object) {
+    toast = {
+      text: textOrToast.text,
+      appearance: textOrToast.appearance === "success" ? 1 : 0
+    };
+  } else {
+    toast = {
+      text: textOrToast
+    };
+  }
+  void emitEffect({
+    showToast: {
+      toast
+    },
+    type: 4
+  });
+}
 
 // node_modules/@devvit/client/index.js
 initWebViewMode();
@@ -415,6 +428,37 @@ var RealtimeSubscriptionStatus;
   RealtimeSubscriptionStatus2[RealtimeSubscriptionStatus2["REALTIME_UNSUBSCRIBED"] = 1] = "REALTIME_UNSUBSCRIBED";
   RealtimeSubscriptionStatus2[RealtimeSubscriptionStatus2["UNRECOGNIZED"] = -1] = "UNRECOGNIZED";
 })(RealtimeSubscriptionStatus || (RealtimeSubscriptionStatus = {}));
+
+// src/shared/links.ts
+var joinDefaults = {
+  buttonText: "Join r/{subname}",
+  cellBackgroundColor: "#163c38",
+  buttonBackgroundColor: "#e4fff5",
+  buttonTextColor: "#133a31"
+};
+function isMemberGoal(goal) {
+  return !!goal && Number.isSafeInteger(goal.floor) && goal.floor >= 0 && Number.isSafeInteger(goal.target) && goal.target > goal.floor;
+}
+function newLink(id, template = "classic") {
+  return {
+    id,
+    uri: "",
+    title: "",
+    image: "",
+    textColor: "#FFFFFF",
+    backgroundColor: "#000000",
+    backgroundOpacity: 0.5,
+    description: "",
+    clickCount: 0,
+    ...template === "join" && {
+      template,
+      ...joinDefaults
+    }
+  };
+}
+function isLinkEmpty(link) {
+  return link.template !== "join" && !link.uri && !link.title && !link.image && !link.description && !link.badge;
+}
 
 // src/shared/time.ts
 function parseTimeToMinutes(s) {
@@ -452,11 +496,11 @@ function isValidTimeZone(tz) {
     return false;
   }
 }
-function todayStringInZone(tz) {
+function todayStringInZone(tz, now = /* @__PURE__ */ new Date()) {
   try {
-    return (/* @__PURE__ */ new Date()).toLocaleDateString("sv-SE", tz ? { timeZone: tz } : {});
+    return now.toLocaleDateString("sv-SE", tz ? { timeZone: tz } : {});
   } catch {
-    return (/* @__PURE__ */ new Date()).toLocaleDateString("sv-SE");
+    return now.toLocaleDateString("sv-SE");
   }
 }
 function tzOffsetMinutes(epochMs, tz) {
@@ -503,10 +547,33 @@ function resolveEventInstants(event) {
   if (beginMinutes === null) return null;
   const startMs = zonedTimeToEpochMs(event.dateBegin, beginMinutes, tz);
   const endMinutes = parseTimeToMinutes(event.hourEnd);
-  if (endMinutes === null) return { startMs, endMs: startMs + 60 * 6e4 };
+  if (endMinutes === null) {
+    const endMs2 = event.dateEnd > event.dateBegin ? zonedTimeToEpochMs(event.dateEnd, 24 * 60, tz) - 1 : startMs + 60 * 6e4;
+    return { startMs, endMs: endMs2 };
+  }
   let endMs = zonedTimeToEpochMs(event.dateEnd, endMinutes, tz);
   if (endMs <= startMs) endMs += 24 * 60 * 6e4;
   return { startMs, endMs };
+}
+function isNowEvent(event, now = /* @__PURE__ */ new Date()) {
+  const instants = resolveEventInstants(event);
+  if (instants) {
+    return now.getTime() >= instants.startMs && now.getTime() <= instants.endMs;
+  }
+  const today = todayStringInZone(event.timezone, now);
+  if (today < event.dateBegin || today > event.dateEnd) return false;
+  const start = parseTimeToMinutes(event.hourBegin);
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  if (today === event.dateBegin && start !== null && minutes < start) return false;
+  if (today !== event.dateEnd) return true;
+  const end = parseTimeToMinutes(event.hourEnd);
+  if (end === null) {
+    return event.dateBegin !== event.dateEnd || start === null || minutes <= start + 60;
+  }
+  if (event.timezone && isValidTimeZone(event.timezone)) {
+    return now.getTime() <= zonedTimeToEpochMs(event.dateEnd, end, event.timezone);
+  }
+  return minutes <= end;
 }
 
 // src/client/eventPager.ts
@@ -638,8 +705,25 @@ function setState(s) {
 function newId() {
   return crypto.randomUUID();
 }
-function isLinkEmpty(link) {
-  return !link.uri && !link.title && !link.image;
+function getHeaderSettings(board) {
+  const template = board.headerTemplate ?? (board.hideHeader || board.hidePageTitles ? "none" : "current");
+  const preferred = board.navigationButtons ?? (board.arrowsInHeader === false ? "centered" : "header");
+  const navigation = preferred === "header" && template !== "current" ? "centered" : preferred;
+  return { template, navigation };
+}
+function getLinkAppearance(link) {
+  return {
+    cellBackgroundColor: link.cellBackgroundColor ?? (link.noBlur ? link.backgroundColor : "#333333"),
+    cellBackgroundOpacity: link.cellBackgroundOpacity ?? 1,
+    badgeTextColor: link.badgeTextColor ?? "#ffffff",
+    badgeBackgroundColor: link.badgeBackgroundColor ?? "#d93900",
+    titleOpacity: link.titleOpacity ?? 1,
+    descriptionVisibility: link.descriptionVisibility ?? "click",
+    descriptionColor: link.descriptionColor ?? "#ffffff",
+    descriptionOpacity: link.descriptionOpacity ?? 0.75,
+    infoSize: link.infoSize ?? "small",
+    infoBackgroundSize: link.infoBackgroundSize ?? "content"
+  };
 }
 function getActiveLinks(cell) {
   return cell.links.filter((l) => !isLinkEmpty(l));
@@ -654,19 +738,6 @@ function weightedRandom(weights) {
   }
   return weights.length - 1;
 }
-function newLink() {
-  return {
-    id: newId(),
-    uri: "",
-    title: "",
-    image: "",
-    textColor: "#FFFFFF",
-    backgroundColor: "#000000",
-    backgroundOpacity: 0.5,
-    description: "",
-    clickCount: 0
-  };
-}
 function newCell() {
   return {
     id: newId(),
@@ -675,7 +746,7 @@ function newCell() {
     impressionCount: 0,
     variantImpressions: {},
     currentEditingIndex: 0,
-    links: [newLink()],
+    links: [newLink(newId())],
     weights: [1]
   };
 }
@@ -699,16 +770,11 @@ function currentPage() {
 }
 function getVariantIndex(cell) {
   if (!state) return 0;
-  const activeLinks = getActiveLinks(cell);
-  if (activeLinks.length < 2 || !cell.rotationEnabled) return 0;
   if (!state.variantSelections.has(cell.id)) {
-    const activeWeights = cell.weights.filter(
-      (_, i) => i < cell.links.length && !isLinkEmpty(cell.links[i])
-    );
-    const chosen = weightedRandom(
-      activeWeights.length > 0 ? activeWeights : activeLinks.map(() => 1)
-    );
-    state.variantSelections.set(cell.id, chosen);
+    const activeIndices = cell.links.flatMap((link, index) => isLinkEmpty(link) ? [] : [index]);
+    if (activeIndices.length < 2 || !cell.rotationEnabled) return activeIndices[0] ?? 0;
+    const chosen = weightedRandom(activeIndices.map((index) => cell.weights[index] ?? 1));
+    state.variantSelections.set(cell.id, activeIndices[chosen]);
   }
   return state.variantSelections.get(cell.id) ?? 0;
 }
@@ -716,7 +782,7 @@ function colorWithOpacity(hex, opacity) {
   const r = parseInt(hex.slice(1, 3), 16) || 0;
   const g = parseInt(hex.slice(3, 5), 16) || 0;
   const b = parseInt(hex.slice(5, 7), 16) || 0;
-  return `rgba(${r},${g},${b},${opacity})`;
+  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, opacity))})`;
 }
 function escHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -725,21 +791,6 @@ function escHtml(s) {
 // src/client/calendar.ts
 function todayString() {
   return (/* @__PURE__ */ new Date()).toLocaleDateString("sv-SE");
-}
-function isNowEvent(event) {
-  const instants = resolveEventInstants(event);
-  if (instants) {
-    const now2 = Date.now();
-    return now2 >= instants.startMs && now2 <= instants.endMs;
-  }
-  const today = todayString();
-  if (event.dateBegin !== today) return false;
-  const beginMinutes = parseTimeToMinutes(event.hourBegin);
-  if (beginMinutes === null) return true;
-  const now = /* @__PURE__ */ new Date();
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const endMinutes = parseTimeToMinutes(event.hourEnd) ?? beginMinutes + 60;
-  return currentMinutes >= beginMinutes && currentMinutes <= endMinutes;
 }
 function sortEvents(events) {
   return [...events].sort((a, b) => {
@@ -987,30 +1038,111 @@ function showAddPageDialog(onCreate) {
     onCreate(title, type);
   });
 }
-function showInfoPopup(description) {
+function showInfoPopup(link) {
+  const { descriptionColor, descriptionOpacity } = getLinkAppearance(link);
   openModal("Info");
   modalBody.innerHTML = `
-    <p class="info-popup-text">${escHtml(description)}</p>
+    <p class="info-popup-text" style="color:${colorWithOpacity(descriptionColor, descriptionOpacity)}">${escHtml(link.description)}</p>
     <div class="form-buttons">
       <button class="btn-primary" id="info-close">Close</button>
     </div>`;
   document.getElementById("info-close").addEventListener("click", closeModal);
 }
+function showJoinFallback(subredditName) {
+  const name = escHtml(subredditName);
+  openModal(`Join r/${subredditName}`);
+  modalBody.innerHTML = `
+    <p class="confirm-msg">Joining from this cell was unavailable. You can join from the community page.</p>
+    <div class="form-buttons">
+      <button class="btn-cancel" id="join-close">Close</button>
+      <button class="btn-primary" id="join-open">Open r/${name}</button>
+    </div>`;
+  document.getElementById("join-close").addEventListener("click", closeModal);
+  document.getElementById("join-open").addEventListener("click", () => {
+    closeModal();
+    navigateTo(`https://www.reddit.com/r/${encodeURIComponent(subredditName)}/`);
+  });
+}
+
+// src/client/join.ts
+function progressHTML(goal, members) {
+  const { floor, target } = goal;
+  const now = members === null ? null : Math.max(floor, Math.min(target, members));
+  const percent = now === null ? 0 : (now - floor) / (target - floor) * 100;
+  const label = members === null ? `Goal of ${target.toLocaleString()} members` : `${members.toLocaleString()} of ${target.toLocaleString()} members`;
+  return `<div class="join-meter" role="progressbar" aria-label="Member goal" aria-valuemin="${floor}" aria-valuemax="${target}"
+    ${now === null ? "" : `aria-valuenow="${now}"`} aria-valuetext="${label}" title="${label}">
+    <div class="join-fill" style="width:${percent}%"></div></div>`;
+}
+function textOnBackground(hex) {
+  const linear = (start) => {
+    const channel = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5);
+  return luminance > 0.179 ? "#000" : "#fff";
+}
+function renderJoinContent(link, view) {
+  const goal = isMemberGoal(link.memberGoal) ? link.memberGoal : void 0;
+  const { memberCount, subredditName } = view;
+  const numbers = {
+    goal: goal?.target,
+    members: memberCount,
+    remaining: goal && memberCount !== null ? Math.max(0, goal.target - memberCount) : null
+  };
+  const description = link.description.replace(
+    /\{(goal|members|remaining)\}/g,
+    (_, key) => numbers[key]?.toLocaleString() ?? "\u2014"
+  );
+  const background = link.cellBackgroundColor ?? joinDefaults.cellBackgroundColor;
+  const buttonBg = link.buttonBackgroundColor ?? joinDefaults.buttonBackgroundColor;
+  const buttonColor = link.buttonTextColor ?? joinDefaults.buttonTextColor;
+  const buttonStyle = `background-color:${colorWithOpacity(buttonBg, 1)};color:${colorWithOpacity(buttonColor, 1)}`;
+  const status = view.isEditMode ? "ready" : view.joinStatus;
+  const label = status === "joined" ? "Joined" : status === "pending" ? "Joining\u2026" : (link.buttonText || joinDefaults.buttonText).replaceAll("{subname}", () => subredditName);
+  const button = view.isEditMode ? `<span class="join-button" style="${buttonStyle}">${escHtml(label)}</span>` : `<button class="join-button" type="button" style="${buttonStyle}" data-action="join"
+        title="${status === "ready" ? "Join" : label} r/${escHtml(subredditName)}"${status === "ready" ? "" : " disabled"}>${escHtml(label)}</button>`;
+  return `<div class="join-surface" style="background-color:${colorWithOpacity(background, 1)};color:${link.image ? "#fff" : textOnBackground(background)}">
+    ${link.image ? `<div class="join-picture"><img src="${escHtml(link.image)}" alt="" loading="lazy"></div>` : ""}
+    ${goal ? progressHTML(goal, memberCount) : ""}
+    <div class="join-content">
+      ${link.title ? `<div class="join-title">${escHtml(link.title)}</div>` : ""}
+      ${description ? `<div class="join-description">${escHtml(description)}</div>` : ""}
+      ${button}
+    </div>
+  </div>`;
+}
 
 // src/client/render.ts
-function renderPage() {
+function renderPage(recordImpressions = true) {
   if (!state) return;
   const page = currentPage();
-  const { board } = state.boardState;
+  const { board, pages } = state.boardState;
   const total = board.pageIds.length;
-  prevBtn.hidden = nextBtn.hidden = !page || total < 2;
+  const { template, navigation } = getHeaderSettings(board);
+  prevBtn.hidden = nextBtn.hidden = !page || total < 2 || navigation === "none";
   if (!page) return;
-  appEl.classList.toggle("header-hidden", board.hideHeader === true);
-  appEl.classList.toggle("side-arrows", board.hideHeader === true || board.arrowsInHeader === false);
-  pageTitleEl.hidden = board.hidePageTitles === true;
-  pageCountEl.hidden = board.hidePageCount === true;
+  appEl.classList.toggle("header-hidden", template === "none");
+  appEl.classList.toggle("side-arrows", navigation === "centered");
+  pageTitleEl.hidden = template !== "current";
   pageTitleEl.textContent = page.title;
-  pageCountEl.textContent = total > 1 ? `${state.currentPageIndex + 1} / ${total}` : "";
+  pageTitlesEl.hidden = template !== "all";
+  morePagesEl.open = false;
+  if (template === "all") {
+    const buttons = board.pageIds.map((id, index) => {
+      const title = escHtml(pages[id]?.title || `Page ${index + 1}`);
+      return `<button type="button" class="page-tab" data-page-index="${index}" title="${title}"${id === page.id ? ' aria-current="page"' : ""}>${title}</button>`;
+    });
+    primaryTitlesEl.innerHTML = buttons.slice(0, 3).join("");
+    morePagesEl.hidden = total <= 3;
+    morePagesEl.classList.toggle("contains-current", state.currentPageIndex >= 3);
+    moreTitlesEl.innerHTML = buttons.slice(3).join("");
+  }
+  editorPageEl.hidden = !state.isEditMode || total < 2 || navigation !== "none" || template === "all";
+  if (!editorPageEl.hidden) {
+    editorPageEl.innerHTML = board.pageIds.map((id, index) => `<option value="${index}">${escHtml(pages[id]?.title || `Page ${index + 1}`)}</option>`).join("");
+    editorPageEl.value = String(state.currentPageIndex);
+  }
   prevBtn.disabled = state.currentPageIndex === 0;
   nextBtn.disabled = state.currentPageIndex === total - 1;
   pageBackgroundEl.style.backgroundColor = page.backgroundColor;
@@ -1037,7 +1169,7 @@ function renderPage() {
          </div>`).join("") : "";
   const cellsHTML = layout.placements.map((p) => renderCellHTML(cells[p.cellId], p, layout.rows, page.columns, offset)).join("");
   gridEl.innerHTML = `<div class="grid-layout" style="--grid-cols:${page.columns};--grid-rows:${layout.rows}">${colActionsHTML}${rowActionsHTML}${cellsHTML}</div>`;
-  if (!state.isEditMode) {
+  if (!state.isEditMode && recordImpressions) {
     const activeCellIds = layout.placements.map((p) => cells[p.cellId]).filter((c) => c && getActiveLinks(c).length > 0).map((c) => c.id);
     if (activeCellIds.length > 0) {
       apiPost(ApiEndpoint.Impression, {
@@ -1063,7 +1195,7 @@ function renderCellHTML(cell, p, rows, cols, offset) {
   const resizeControls = state?.isEditMode ? resizeControlsHTML(p, rows, cols) : "";
   if (activeLinks.length === 0) {
     if (state?.isEditMode) {
-      return `<div class="cell empty" ${area} data-cell-id="${cell.id}" data-action="edit-cell">${resizeControls}</div>`;
+      return `<div class="cell empty" ${area} data-cell-id="${cell.id}" data-action="edit-cell"><button type="button" class="empty-add" aria-label="Add cell" title="Add cell">+</button>${resizeControls}</div>`;
     }
     return `<div class="cell empty" ${area}></div>`;
   }
@@ -1075,35 +1207,36 @@ function renderCellHTML(cell, p, rows, cols, offset) {
   }
   const safeIdx = Math.min(linkIdx, cell.links.length - 1);
   const link = cell.links[safeIdx] ?? activeLinks[0];
-  const variantCount = activeLinks.length;
+  const variantCount = cell.links.length;
   const variantLabel = state?.isEditMode && variantCount > 1 ? `<span class="variant-badge">${safeIdx + 1}/${variantCount}</span>` : "";
-  const img = link.image ? `<img class="cell-bg${link.fillCell ? " cell-bg-fill" : ""}" src="${escHtml(link.image)}" alt="" loading="lazy">` : "";
-  let bg;
-  if (link.noBlur) {
-    bg = `<div class="cell-color-bg" style="background:${escHtml(link.backgroundColor)}"></div>${img}`;
-  } else if (link.image) {
-    bg = `<img class="cell-bg-blur" src="${escHtml(link.imageStill || link.image)}" alt="" aria-hidden="true" loading="lazy">
-       ${img}`;
-  } else {
-    bg = `<div class="cell-color-bg"></div>`;
-  }
-  const activeArea = link.borderColor ? `style="${gridArea};border:2px solid ${escHtml(link.borderColor)}"` : area;
-  const titleBar = link.title ? `<div class="cell-title-bar" style="background-color: ${colorWithOpacity(link.backgroundColor, link.backgroundOpacity)}">
-         <span class="cell-title-text" style="color:${escHtml(link.textColor)}">${escHtml(link.title)}</span>
-       </div>` : "";
-  const infoBtn = link.description ? `<button class="info-btn" data-action="info" data-description="${escHtml(link.description)}" title="Info">i</button>` : "";
   const editControls = state?.isEditMode ? `<div class="cell-edit-controls">
          <button class="cell-edit-btn rotate" data-action="rotate" title="Next variant">&#8635;</button>
          <button class="cell-edit-btn add-variant" data-action="add-variant" title="Add variant">+</button>
          <button class="cell-edit-btn del-variant" data-action="del-variant" title="Delete variant">&times;</button>
        </div>` : "";
+  if (state && link.template === "join") {
+    return `<div class="cell active join-cell${state.isEditMode ? "" : " no-link"}" ${area} data-cell-id="${cell.id}" data-link-id="${link.id}">
+      ${renderJoinContent(link, state)}
+      <div class="cell-topline">${variantLabel}</div>${editControls}${resizeControls}
+    </div>`;
+  }
+  const appearance = getLinkAppearance(link);
+  const img = link.image ? `<img class="cell-bg${link.fillCell ? " cell-bg-fill" : ""}" src="${escHtml(link.image)}" alt="" loading="lazy">` : "";
+  const blur = link.image && !link.noBlur ? `<img class="cell-bg-blur" src="${escHtml(link.imageStill || link.image)}" alt="" loading="lazy">` : "";
+  const bg = `<div class="cell-color-bg" aria-hidden="true" style="background-color:${colorWithOpacity(appearance.cellBackgroundColor, 1)};opacity:${Number(appearance.cellBackgroundOpacity)}">${blur}</div>`;
+  const activeArea = link.borderColor ? `style="${gridArea};border:2px solid ${escHtml(link.borderColor)}"` : area;
+  const title = link.title ? `<span class="cell-title-text" style="color:${colorWithOpacity(link.textColor, appearance.titleOpacity)}">${escHtml(link.title)}</span>` : "";
+  const description = link.description && appearance.descriptionVisibility === "always" ? `<span class="cell-description" style="color:${colorWithOpacity(appearance.descriptionColor, appearance.descriptionOpacity)}">${escHtml(link.description)}</span>` : "";
+  const info = title || description ? `<div class="cell-info${appearance.infoSize === "medium" ? " medium" : ""}${appearance.infoBackgroundSize === "full" ? " full" : ""}" style="background-color:${colorWithOpacity(link.backgroundColor, link.backgroundOpacity)}">
+         ${title}${description}</div>` : "";
+  const infoBtn = link.description && appearance.descriptionVisibility === "click" ? `<button class="info-btn" data-action="info" aria-label="Show description" title="Show description">i</button>` : "";
+  const badge = link.badge ? `<span class="cell-badge" style="color:${colorWithOpacity(appearance.badgeTextColor, 1)};background-color:${colorWithOpacity(appearance.badgeBackgroundColor, 1)}">${escHtml(link.badge)}</span>` : "";
   const uri = link.uri;
   const noLink = !uri && !state?.isEditMode ? " no-link" : "";
   return `<div class="cell active${noLink}" ${activeArea} data-cell-id="${cell.id}" data-link-id="${link.id}" data-uri="${escHtml(uri)}">
-    ${bg}
-    ${titleBar}
-    ${infoBtn}
-    ${variantLabel}
+    ${bg}${img}
+    ${info}
+    <div class="cell-topline">${infoBtn}${variantLabel}${badge}</div>
     ${editControls}
     ${resizeControls}
   </div>`;
@@ -1333,23 +1466,27 @@ async function uploadImage(dataUrl, type) {
   if (!mediaUrl) throw new Error("upload failed");
   return mediaUrl;
 }
-function pickAndUploadImage(urlInputId, statusId, stillInputId) {
+function pickAndUploadImage(urlInputId, statusId, stillInputId, onUploading) {
+  const urlInput = document.getElementById(urlInputId);
+  const statusEl = document.getElementById(statusId);
+  const stillInput = stillInputId ? document.getElementById(stillInputId) : null;
   const fileInput = document.createElement("input");
   fileInput.type = "file";
   fileInput.accept = "image/*";
   fileInput.style.display = "none";
   document.body.appendChild(fileInput);
+  fileInput.addEventListener("cancel", () => fileInput.remove(), { once: true });
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files?.[0];
     document.body.removeChild(fileInput);
     if (!file) return;
-    const statusEl = document.getElementById(statusId);
     const isGif = file.type === "image/gif";
     if (isGif && file.size > MAX_GIF_BYTES) {
       if (statusEl) statusEl.textContent = "GIF too large (max 3 MB)";
       return;
     }
     if (statusEl) statusEl.textContent = "Uploading\u2026";
+    onUploading?.(true);
     try {
       let mediaUrl;
       let stillUrl = "";
@@ -1361,25 +1498,70 @@ function pickAndUploadImage(urlInputId, statusId, stillInputId) {
       } else {
         mediaUrl = await uploadImage(await compressImage(file), "image");
       }
-      const urlInput = document.getElementById(urlInputId);
-      if (urlInput) urlInput.value = mediaUrl;
-      if (stillInputId) {
-        const stillInput = document.getElementById(stillInputId);
-        if (stillInput) stillInput.value = stillUrl;
-      }
+      urlInput.value = mediaUrl;
+      if (stillInput) stillInput.value = stillUrl;
       if (statusEl) statusEl.textContent = "Done";
     } catch {
       if (statusEl) statusEl.textContent = "Upload failed";
+    } finally {
+      onUploading?.(false);
     }
   });
   fileInput.click();
 }
-function openCellForm(cellId, linkIndex) {
+function fieldValue(id) {
+  return document.getElementById(id).value;
+}
+function colorField(id, label, color) {
+  return `<div class="form-group">
+    <label for="${id}">${label}</label>
+    <input type="color" id="${id}" value="${escHtml(color)}">
+  </div>`;
+}
+function opacityField(id, label, opacity) {
+  return `<div class="form-group">
+    <label for="${id}">${label}</label>
+    <input type="number" id="${id}" min="0" max="1" step="0.05" value="${opacity}">
+  </div>`;
+}
+function readOpacity(id, fallback) {
+  const value = document.getElementById(id).valueAsNumber;
+  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+}
+function selectField(id, label, value, choices) {
+  const options = choices.map(([key, name]) => `<option value="${key}"${key === value ? " selected" : ""}>${name}</option>`).join("");
+  return `<div class="form-group">
+    <label for="${id}">${label}</label><select id="${id}">${options}</select>
+  </div>`;
+}
+function chooseCellTemplate(cellId, linkIndex) {
+  openModal("Choose a cell template");
+  modalBody.innerHTML = `
+    ${selectField("cell-template", "Template", "classic", [["classic", "Default"], ["join", "Join action"]])}
+    <div class="form-buttons">
+      <button class="btn-cancel" id="template-cancel">Cancel</button>
+      <button class="btn-primary" id="template-next">Continue</button>
+    </div>`;
+  document.getElementById("cell-template").focus();
+  document.getElementById("template-cancel").addEventListener("click", closeModal);
+  document.getElementById("template-next").addEventListener("click", () => {
+    const template = fieldValue("cell-template");
+    openCellForm(cellId, linkIndex, newLink(newId(), template));
+  });
+}
+function openCellForm(cellId, linkIndex, draft) {
   if (!state) return;
   const cell = state.boardState.cells[cellId];
   if (!cell) return;
-  const safeIdx = Math.min(linkIndex, cell.links.length - 1);
-  const link = cell.links[safeIdx] ?? newLink();
+  const safeIdx = Math.max(0, Math.min(linkIndex, draft ? cell.links.length : cell.links.length - 1));
+  const link = draft ?? { ...cell.links[safeIdx] ?? newLink(newId()) };
+  const variantCount = Math.max(safeIdx + 1, cell.links.length);
+  openModal(`${draft ? "Add" : "Edit"} ${link.template === "join" ? "Join cell" : "Link"} (variant ${safeIdx + 1}/${variantCount})`);
+  if (link.template === "join") {
+    showJoinSettings(link, () => commitCellVariant(cell, safeIdx, link));
+    return;
+  }
+  const appearance = getLinkAppearance(link);
   const totalClicks = cell.links.reduce((sum, l) => sum + (l.clickCount ?? 0), 0);
   const pctHtml = cell.links.length > 1 ? `<div class="analytics-row">
         <span class="analytics-label">% des clics (cellule)</span>
@@ -1390,68 +1572,106 @@ function openCellForm(cellId, linkIndex) {
   const placement = layout?.placements.find((p) => p.cellId === cellId);
   const sizeHtml = page && layout && placement ? `<div class="form-row">
         <div class="form-group">
-          <label>Width (columns)</label>
+          <label for="fl-col-span">Width (columns)</label>
           <input type="number" id="fl-col-span" min="1" max="${page.columns - placement.col}" step="1" value="${placement.colSpan}">
         </div>
         <div class="form-group">
-          <label>Height (rows)</label>
+          <label for="fl-row-span">Height (rows)</label>
           <input type="number" id="fl-row-span" min="1" max="${layout.rows - placement.row}" step="1" value="${placement.rowSpan}">
         </div>
       </div>` : "";
-  openModal(`Edit Link (variant ${safeIdx + 1}/${cell.links.length})`);
   modalBody.innerHTML = `
-    <div class="form-group">
-      <label>Title</label>
-      <input type="text" id="fl-title" value="${escHtml(link.title)}">
-    </div>
-    <div class="form-group">
-      <label>URL</label>
-      <input type="text" id="fl-url" value="${escHtml(link.uri)}" placeholder="https://...">
-    </div>
-    <div class="form-group">
-      <label>Image URL</label>
-      <div class="input-with-action">
-        <input type="text" id="fl-image" value="${escHtml(link.image)}" placeholder="https://...">
-        <button type="button" id="fl-image-pick" class="btn-secondary">Choose file</button>
-      </div>
-      <input type="hidden" id="fl-image-still" value="${escHtml(link.imageStill ?? "")}">
-      <span id="fl-image-status" class="input-status"></span>
-    </div>
-    <div class="form-group">
-      <label class="form-check"><input type="checkbox" id="fl-fill-cell" aria-describedby="fl-fill-hint"${link.fillCell ? " checked" : ""}> Fill cell</label>
-      <span id="fl-fill-hint" class="input-status">Check to crop the edges as needed. Leave unchecked to show the whole image.</span>
-    </div>
-    <div class="form-group">
-      <label class="form-check"><input type="checkbox" id="fl-blur"${link.noBlur ? "" : " checked"}> Blurred picture behind image</label>
-      <span class="input-status">When unchecked, BG Color fills the cell.</span>
-    </div>
-    <div class="form-row">
+    <fieldset class="settings-section">
+      <legend>General</legend>
       <div class="form-group">
-        <label>Text Color</label>
-        <input type="color" id="fl-text-color" value="${link.textColor}">
+        <label for="fl-title">Title</label>
+        <input type="text" id="fl-title" value="${escHtml(link.title)}">
       </div>
       <div class="form-group">
-        <label>BG Color</label>
-        <input type="color" id="fl-bg-color" value="${link.backgroundColor}">
+        <label for="fl-url">URL</label>
+        <input type="text" id="fl-url" value="${escHtml(link.uri)}" placeholder="https://...">
       </div>
-    </div>
-    <div class="form-group">
-      <label>BG Opacity (0\u20131)</label>
-      <input type="number" id="fl-opacity" min="0" max="1" step="0.05" value="${link.backgroundOpacity}">
-    </div>
-    <div class="form-group">
-      <label class="form-check"><input type="checkbox" id="fl-border"${link.borderColor ? " checked" : ""}> Border</label>
-      <input type="color" id="fl-border-color" value="${escHtml(link.borderColor ?? "#FFFFFF")}"${link.borderColor ? "" : " disabled"}>
-    </div>
-    <div class="form-group">
-      <label>Description</label>
-      <textarea id="fl-description">${escHtml(link.description)}</textarea>
-    </div>
-    <div class="form-group">
-      <label>Variant Weight</label>
-      <input type="number" id="fl-weight" min="1" step="1" value="${cell.weights[safeIdx] ?? 1}">
-    </div>
-    ${sizeHtml}
+      <div class="form-group">
+        <label for="fl-image">Image URL</label>
+        <div class="input-with-action">
+          <input type="text" id="fl-image" value="${escHtml(link.image)}" placeholder="https://...">
+          <button type="button" id="fl-image-pick" class="btn-secondary">Choose file</button>
+        </div>
+        <input type="hidden" id="fl-image-still" value="${escHtml(link.imageStill ?? "")}">
+        <span id="fl-image-status" class="input-status"></span>
+      </div>
+      <div class="form-group">
+        <label for="fl-description">Description</label>
+        <textarea id="fl-description">${escHtml(link.description)}</textarea>
+      </div>
+      <div class="form-group">
+        <label for="fl-badge">Badge</label>
+        <input type="text" id="fl-badge" value="${escHtml(link.badge ?? "")}">
+      </div>
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Cell settings</legend>
+      <div class="form-group">
+        <label class="form-check"><input type="checkbox" id="fl-fill-cell" aria-describedby="fl-fill-hint"${link.fillCell ? " checked" : ""}> Fill cell</label>
+        <span id="fl-fill-hint" class="input-status">Check to crop the edges as needed. Leave unchecked to show the whole image.</span>
+      </div>
+      <div class="form-group">
+        <label class="form-check"><input type="checkbox" id="fl-blur"${link.noBlur ? "" : " checked"}> Blurred picture behind image</label>
+      </div>
+      <div class="form-row">
+        ${colorField("fl-cell-bg", "Background color", appearance.cellBackgroundColor)}
+        ${opacityField("fl-cell-opacity", "Background opacity", appearance.cellBackgroundOpacity)}
+      </div>
+      <div class="form-group">
+        <label class="form-check"><input type="checkbox" id="fl-border"${link.borderColor ? " checked" : ""}> Border</label>
+        <input type="color" id="fl-border-color" aria-label="Border color" value="${escHtml(link.borderColor ?? "#FFFFFF")}"${link.borderColor ? "" : " disabled"}>
+      </div>
+      ${sizeHtml}
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Badge settings</legend>
+      <div class="form-row">
+        ${colorField("fl-badge-text", "Text color", appearance.badgeTextColor)}
+        ${colorField("fl-badge-bg", "BG color", appearance.badgeBackgroundColor)}
+      </div>
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Title settings</legend>
+      <div class="form-row">
+        ${colorField("fl-text-color", "Text color", link.textColor)}
+        ${opacityField("fl-title-opacity", "Text opacity", appearance.titleOpacity)}
+      </div>
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Description settings</legend>
+      ${selectField("fl-description-visibility", "Description visibility", appearance.descriptionVisibility, [
+    ["click", "Display on click"],
+    ["always", "Always displayed"]
+  ])}
+      <div class="form-row">
+        ${colorField("fl-description-color", "Text color", appearance.descriptionColor)}
+        ${opacityField("fl-description-opacity", "Text opacity", appearance.descriptionOpacity)}
+      </div>
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Info settings</legend>
+      ${selectField("fl-info-size", "Size", appearance.infoSize, [["small", "Small"], ["medium", "Medium"]])}
+      <div class="form-row">
+        ${colorField("fl-bg-color", "Background color", link.backgroundColor)}
+        ${opacityField("fl-opacity", "Background opacity", link.backgroundOpacity)}
+      </div>
+      ${selectField("fl-info-bg-size", "Background size", appearance.infoBackgroundSize, [
+    ["full", "Full cell"],
+    ["content", "Only around cell info"]
+  ])}
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Variant settings</legend>
+      <div class="form-group">
+        <label for="fl-weight">Variant weight</label>
+        <input type="number" id="fl-weight" min="1" step="1" value="${cell.weights[safeIdx] ?? 1}">
+      </div>
+    </fieldset>
     <div class="form-stats">
       <div class="analytics-row">
         <span class="analytics-label">Clics</span>
@@ -1465,7 +1685,7 @@ function openCellForm(cellId, linkIndex) {
     </div>`;
   document.getElementById("fl-cancel").addEventListener("click", closeModal);
   document.getElementById("fl-save").addEventListener("click", () => {
-    saveCellForm(cellId, safeIdx);
+    saveCellForm(cellId, safeIdx, link);
   });
   document.getElementById("fl-image-pick").addEventListener("click", () => {
     pickAndUploadImage("fl-image", "fl-image-status", "fl-image-still");
@@ -1478,37 +1698,22 @@ function openCellForm(cellId, linkIndex) {
     document.getElementById("fl-border-color").disabled = !borderCheck.checked;
   });
 }
-function saveCellForm(cellId, linkIndex) {
+function saveCellForm(cellId, safeIdx, existing) {
   if (!state) return;
   const cell = state.boardState.cells[cellId];
   if (!cell) return;
-  const title = document.getElementById("fl-title").value.trim();
-  const uri = document.getElementById("fl-url").value.trim();
-  const image = document.getElementById("fl-image").value.trim();
-  const textColor = document.getElementById("fl-text-color").value;
-  const backgroundColor = document.getElementById("fl-bg-color").value;
-  const backgroundOpacity = parseFloat(
-    document.getElementById("fl-opacity").value
-  );
-  const description = document.getElementById("fl-description").value.trim();
-  const weight = Math.max(
-    1,
-    parseInt(document.getElementById("fl-weight").value, 10) || 1
-  );
-  const safeIdx = Math.min(linkIndex, cell.links.length - 1);
-  const existing = cell.links[safeIdx];
-  if (!existing) return;
-  existing.title = title;
-  existing.uri = uri;
-  existing.image = image;
-  const imageStill = document.getElementById("fl-image-still").value;
-  if (image && imageStill) existing.imageStill = imageStill;
+  existing.uri = fieldValue("fl-url").trim();
+  existing.title = fieldValue("fl-title").trim();
+  existing.image = fieldValue("fl-image").trim();
+  existing.description = fieldValue("fl-description").trim();
+  existing.badge = fieldValue("fl-badge").trim();
+  const imageStill = fieldValue("fl-image-still");
+  if (existing.image && imageStill) existing.imageStill = imageStill;
   else delete existing.imageStill;
   if (document.getElementById("fl-fill-cell").checked) existing.fillCell = true;
   else delete existing.fillCell;
-  existing.textColor = textColor;
-  existing.backgroundColor = backgroundColor;
-  existing.backgroundOpacity = Number.isFinite(backgroundOpacity) ? Math.max(0, Math.min(1, backgroundOpacity)) : 0.5;
+  existing.cellBackgroundColor = fieldValue("fl-cell-bg");
+  existing.cellBackgroundOpacity = readOpacity("fl-cell-opacity", 1);
   if (document.getElementById("fl-blur").checked) delete existing.noBlur;
   else existing.noBlur = true;
   if (document.getElementById("fl-border").checked) {
@@ -1516,19 +1721,122 @@ function saveCellForm(cellId, linkIndex) {
   } else {
     delete existing.borderColor;
   }
-  existing.description = description;
-  while (cell.weights.length <= safeIdx) cell.weights.push(1);
-  cell.weights[safeIdx] = weight;
-  const activeLinks = getActiveLinks(cell);
-  cell.rotationEnabled = activeLinks.length >= 2;
+  existing.badgeTextColor = fieldValue("fl-badge-text");
+  existing.badgeBackgroundColor = fieldValue("fl-badge-bg");
+  existing.textColor = fieldValue("fl-text-color");
+  existing.titleOpacity = readOpacity("fl-title-opacity", 1);
+  existing.descriptionVisibility = fieldValue("fl-description-visibility");
+  existing.descriptionColor = fieldValue("fl-description-color");
+  existing.descriptionOpacity = readOpacity("fl-description-opacity", 0.75);
+  existing.infoSize = fieldValue("fl-info-size");
+  existing.backgroundColor = fieldValue("fl-bg-color");
+  existing.backgroundOpacity = readOpacity("fl-opacity", 0.5);
+  existing.infoBackgroundSize = fieldValue("fl-info-bg-size");
+  cell.weights[safeIdx] = Math.max(1, parseInt(fieldValue("fl-weight"), 10) || 1);
   const rowSpanInput = document.getElementById("fl-row-span");
   const colSpanInput = document.getElementById("fl-col-span");
   const rowSpan = rowSpanInput ? parseInt(rowSpanInput.value, 10) || 1 : null;
   const colSpan = colSpanInput ? parseInt(colSpanInput.value, 10) || 1 : null;
+  commitCellVariant(cell, safeIdx, existing);
+  if (rowSpan !== null && colSpan !== null) resizeCell(cellId, rowSpan, colSpan);
+}
+function commitCellVariant(cell, index, link) {
+  if (!state) return;
+  cell.links[index] = link;
+  cell.weights[index] ??= 1;
+  cell.currentEditingIndex = index;
+  cell.rotationEnabled = getActiveLinks(cell).length >= 2;
   state.isDirty = true;
   closeModal();
   renderPage();
-  if (rowSpan !== null && colSpan !== null) resizeCell(cellId, rowSpan, colSpan);
+}
+function showJoinSettings(link, commit) {
+  const savedGoal = isMemberGoal(link.memberGoal) ? link.memberGoal : void 0;
+  modalBody.innerHTML = `
+    <form id="join-settings">
+      <fieldset class="settings-section">
+        <div class="form-group">
+          <label for="fj-title">Title</label>
+          <input id="fj-title" type="text" value="${escHtml(link.title)}">
+        </div>
+        <div class="form-group">
+          <label for="fj-goal">Member goal (optional)</label>
+          <input id="fj-goal" type="number" min="1" step="1" value="${savedGoal?.target ?? ""}">
+        </div>
+        <div class="form-group">
+          <label for="fj-description">Description</label>
+          <textarea id="fj-description" aria-describedby="fj-variables" placeholder="Help us reach {goal} members!">${escHtml(link.description)}</textarea>
+          <small class="input-status" id="fj-variables">Use {members} for the current count, {goal} for the target, and {remaining} for the number still needed.</small>
+        </div>
+        <div class="form-group">
+          <label for="fj-button">Button text</label>
+          <input id="fj-button" type="text" value="${escHtml(link.buttonText || joinDefaults.buttonText)}">
+        </div>
+        ${colorField("fj-background", "Background color", link.cellBackgroundColor ?? joinDefaults.cellBackgroundColor)}
+        <div class="form-group">
+          <label for="fj-picture">Background picture</label>
+          <div class="input-with-action">
+            <input id="fj-picture" type="text" value="${escHtml(link.image)}" placeholder="https://...">
+            <button type="button" class="btn-secondary" id="fj-upload">Choose file</button>
+          </div>
+          <span class="input-status" id="fj-upload-status"></span>
+        </div>
+        <div class="form-row">
+          ${colorField("fj-button-bg", "Button background color", link.buttonBackgroundColor ?? joinDefaults.buttonBackgroundColor)}
+          ${colorField("fj-button-color", "Button text color", link.buttonTextColor ?? joinDefaults.buttonTextColor)}
+        </div>
+      </fieldset>
+      <p class="form-error" id="fj-error" role="alert" hidden></p>
+      <div class="form-buttons">
+        <button type="button" class="btn-cancel" id="fj-cancel">Cancel</button>
+        <button type="submit" class="btn-primary">Save</button>
+      </div>
+    </form>`;
+  const form = modalBody.querySelector("#join-settings");
+  const fields = form.querySelector("fieldset");
+  const save = form.querySelector('[type="submit"]');
+  const goal = form.querySelector("#fj-goal");
+  const error = form.querySelector("#fj-error");
+  form.querySelector("#fj-cancel").addEventListener("click", closeModal);
+  const upload = form.querySelector("#fj-upload");
+  upload.addEventListener("click", () => {
+    pickAndUploadImage("fj-picture", "fj-upload-status", void 0, (busy) => {
+      save.disabled = upload.disabled = busy;
+    });
+  });
+  goal.addEventListener("input", () => {
+    error.hidden = true;
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!state || save.disabled) return;
+    error.hidden = true;
+    const target = goal.valueAsNumber;
+    if (goal.value && target !== savedGoal?.target) {
+      save.disabled = fields.disabled = true;
+      const count = await apiGet(ApiEndpoint.MemberCount).then((result) => result.memberCount).catch(() => null);
+      if (!form.isConnected) return;
+      save.disabled = fields.disabled = false;
+      if (count == null || !Number.isSafeInteger(target) || target <= count) {
+        error.textContent = count == null ? "The member count is unavailable. Try saving again." : `Enter a whole-number goal above the current ${count.toLocaleString()} members.`;
+        error.hidden = false;
+        goal.focus();
+        return;
+      }
+      state.memberCount = count;
+      link.memberGoal = { floor: count, target };
+    } else if (!goal.value) {
+      delete link.memberGoal;
+    }
+    link.title = fieldValue("fj-title").trim();
+    link.description = fieldValue("fj-description").trim();
+    link.buttonText = fieldValue("fj-button").trim() || joinDefaults.buttonText;
+    link.cellBackgroundColor = fieldValue("fj-background");
+    link.image = fieldValue("fj-picture").trim();
+    link.buttonBackgroundColor = fieldValue("fj-button-bg");
+    link.buttonTextColor = fieldValue("fj-button-color");
+    commit();
+  });
 }
 function timeZoneSelectHTML(value) {
   if (typeof Intl.supportedValuesOf !== "function") {
@@ -1645,15 +1953,23 @@ function openEventForm(page, eventId) {
 function openPageForm(page) {
   if (!state) return;
   const { board } = state.boardState;
+  const { template, navigation } = getHeaderSettings(board);
   openModal("Settings");
   modalBody.innerHTML = `
     <fieldset class="settings-section">
-      <legend>Global settings</legend>
+      <legend>Header settings</legend>
+      ${selectField("fp-header-template", "Header template", template, [
+    ["current", "Only current page title"],
+    ["all", "All titles"],
+    ["none", "No header"]
+  ])}
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Navigation buttons</legend>
       <div class="form-group">
-        <label class="form-check"><input type="checkbox" id="fp-hide-count"${board.hidePageCount ? " checked" : ""}> Hide page count</label>
-        <label class="form-check"><input type="checkbox" id="fp-hide-titles"${board.hidePageTitles ? " checked" : ""}> Hide page titles</label>
-        <label class="form-check"><input type="checkbox" id="fp-hide-header"${board.hideHeader ? " checked" : ""}> Hide the entire header</label>
-        <label class="form-check"><input type="checkbox" id="fp-arrows-in-header"> Keep navigation arrows in the header</label>
+        <label class="form-check"><input type="radio" name="fp-navigation" value="header"> Navigation in header</label>
+        <label class="form-check"><input type="radio" name="fp-navigation" value="centered"> Centered</label>
+        <label class="form-check"><input type="radio" name="fp-navigation" value="none"> No navigation button</label>
       </div>
     </fieldset>
     <fieldset class="settings-section">
@@ -1685,27 +2001,33 @@ function openPageForm(page) {
       <button class="btn-cancel" id="fp-cancel">Cancel</button>
       <button class="btn-primary" id="fp-save">Save</button>
     </div>`;
-  const hideHeader = document.getElementById("fp-hide-header");
-  const arrowsInHeader = document.getElementById("fp-arrows-in-header");
-  let preferArrowsInHeader = board.arrowsInHeader !== false;
-  const updateArrowCheckbox = () => {
-    arrowsInHeader.disabled = hideHeader.checked;
-    arrowsInHeader.checked = !hideHeader.checked && preferArrowsInHeader;
+  const templateSelect = document.getElementById("fp-header-template");
+  const radios = modalBody.querySelectorAll('[name="fp-navigation"]');
+  let preferred = navigation;
+  const updateNavigation = () => {
+    const allowHeader = templateSelect.value === "current";
+    const selected = !allowHeader && preferred === "header" ? "centered" : preferred;
+    radios.forEach((radio) => {
+      radio.disabled = radio.value === "header" && !allowHeader;
+      radio.checked = radio.value === selected;
+    });
   };
-  updateArrowCheckbox();
-  hideHeader.addEventListener("change", updateArrowCheckbox);
-  arrowsInHeader.addEventListener("change", () => {
-    preferArrowsInHeader = arrowsInHeader.checked;
-  });
+  radios.forEach((radio) => radio.addEventListener("change", () => {
+    preferred = radio.value;
+  }));
+  updateNavigation();
+  templateSelect.addEventListener("change", updateNavigation);
   document.getElementById("fp-cancel").addEventListener("click", closeModal);
   document.getElementById("fp-bg-image-pick").addEventListener("click", () => {
     pickAndUploadImage("fp-bg-image", "fp-bg-image-status");
   });
   document.getElementById("fp-save").addEventListener("click", () => {
-    board.hidePageCount = document.getElementById("fp-hide-count").checked;
-    board.hidePageTitles = document.getElementById("fp-hide-titles").checked;
-    board.hideHeader = hideHeader.checked;
-    board.arrowsInHeader = preferArrowsInHeader;
+    board.headerTemplate = templateSelect.value;
+    board.navigationButtons = modalBody.querySelector('[name="fp-navigation"]:checked').value;
+    delete board.hidePageCount;
+    delete board.hidePageTitles;
+    delete board.hideHeader;
+    delete board.arrowsInHeader;
     page.title = document.getElementById("fp-title").value.trim() || page.title;
     page.backgroundColor = document.getElementById("fp-bg").value;
     page.foregroundColor = document.getElementById("fp-fg").value;
@@ -1726,26 +2048,13 @@ function rotateCellVariant(cellId) {
   state.isDirty = true;
   renderPage();
 }
-function addCellVariant(cellId) {
-  if (!state) return;
-  const cell = state.boardState.cells[cellId];
-  if (!cell) return;
-  const newL = newLink();
-  cell.links.push(newL);
-  cell.weights.push(1);
-  cell.currentEditingIndex = cell.links.length - 1;
-  const activeLinks = getActiveLinks(cell);
-  cell.rotationEnabled = activeLinks.length >= 2;
-  state.isDirty = true;
-  openCellForm(cellId, cell.currentEditingIndex);
-}
 function deleteCellVariant(cellId) {
   if (!state) return;
   const cell = state.boardState.cells[cellId];
   if (!cell) return;
   const idx = cell.currentEditingIndex;
   if (cell.links.length <= 1) {
-    cell.links[0] = newLink();
+    cell.links[0] = newLink(newId());
     cell.weights[0] = 1;
     cell.rotationEnabled = false;
     cell.currentEditingIndex = 0;
@@ -1821,6 +2130,7 @@ function setupGridEvents() {
     const action = target.closest("[data-action]")?.dataset.action;
     if (!cellId) return;
     const cell = state.boardState.cells[cellId];
+    if (!cell) return;
     const resizeDelta = action ? RESIZE_DELTAS[action] : void 0;
     if (state.isEditMode) {
       if (action === "rotate") {
@@ -1828,7 +2138,7 @@ function setupGridEvents() {
         rotateCellVariant(cellId);
       } else if (action === "add-variant") {
         e.stopPropagation();
-        addCellVariant(cellId);
+        chooseCellTemplate(cellId, cell.links.length);
       } else if (action === "del-variant") {
         e.stopPropagation();
         deleteCellVariant(cellId);
@@ -1840,15 +2150,18 @@ function setupGridEvents() {
           resizeCell(cellId, placement.rowSpan + dRows, placement.colSpan + dCols);
         }
       } else {
-        const activeLinks = cell ? getActiveLinks(cell) : [];
-        const linkIdx = cell ? cell.currentEditingIndex : 0;
-        openCellForm(cellId, Math.min(linkIdx, activeLinks.length > 0 ? activeLinks.length - 1 : 0));
+        const index = cell.currentEditingIndex;
+        const link = cell.links[index];
+        if (!link || isLinkEmpty(link)) chooseCellTemplate(cellId, index);
+        else openCellForm(cellId, index);
       }
     } else {
       if (action === "info") {
         e.stopPropagation();
-        const desc = target.closest("[data-action='info']")?.dataset.description ?? "";
-        showInfoPopup(desc);
+        const link = cell?.links.find((variant) => variant.id === cellEl.dataset.linkId);
+        if (link) showInfoPopup(link);
+      } else if (action === "join" && cellEl.dataset.linkId) {
+        void joinCommunity(e, cellId, cellEl.dataset.linkId);
       } else {
         const uri = cellEl.dataset.uri ?? "";
         const linkId = cellEl.dataset.linkId ?? "";
@@ -1868,10 +2181,10 @@ async function slidePage(from, to, easing) {
     (element) => element.animate(frames, { duration: 160, easing, fill: "backwards" }).finished.catch(() => void 0)
   ));
 }
-async function movePage(direction) {
-  if (!state || gridEl.inert) return;
-  const destination = state.currentPageIndex + direction;
+async function moveToPage(destination) {
+  if (!state || gridEl.inert || state.currentPageIndex === destination) return;
   if (!state.boardState.board.pageIds[destination]) return;
+  const direction = Math.sign(destination - state.currentPageIndex);
   const animate = typeof gridEl.animate === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   gridEl.inert = editToolbarEl.inert = true;
   try {
@@ -1885,8 +2198,28 @@ async function movePage(direction) {
   }
 }
 function setupNavigation() {
-  prevBtn.addEventListener("click", () => movePage(-1));
-  nextBtn.addEventListener("click", () => movePage(1));
+  prevBtn.addEventListener("click", () => state && moveToPage(state.currentPageIndex - 1));
+  nextBtn.addEventListener("click", () => state && moveToPage(state.currentPageIndex + 1));
+  editorPageEl.addEventListener("change", () => moveToPage(Number(editorPageEl.value)));
+  const moreToggle = morePagesEl.querySelector("summary");
+  pageTitlesEl.addEventListener("click", async (event) => {
+    const tab = event.target.closest("[data-page-index]");
+    if (!tab || gridEl.inert) return;
+    const index = Number(tab.dataset.pageIndex);
+    morePagesEl.open = false;
+    await moveToPage(index);
+    const focusTarget = index >= 3 ? moreToggle : pageTitlesEl.querySelector('[aria-current="page"]');
+    focusTarget?.focus({ preventScroll: true });
+  });
+  document.addEventListener("click", (event) => {
+    if (!morePagesEl.contains(event.target)) morePagesEl.open = false;
+  });
+  morePagesEl.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && morePagesEl.open) {
+      morePagesEl.open = false;
+      moreToggle.focus();
+    }
+  });
 }
 function setupEditToggle() {
   editToggleBtn.addEventListener("click", () => {
@@ -1902,12 +2235,46 @@ function setupEditToggle() {
     }
   });
 }
-function handleCellClick(cellId, linkId, uri) {
+function trackClick(cellId, linkId) {
   apiPost(ApiEndpoint.Click, {
     cellId,
     linkId
   }).catch(() => void 0);
+}
+function handleCellClick(cellId, linkId, uri) {
+  trackClick(cellId, linkId);
   navigateTo(uri);
+}
+async function joinCommunity(event, cellId, linkId) {
+  if (!state || state.joinStatus !== "ready") return;
+  trackClick(cellId, linkId);
+  if (!context.userId) {
+    showLoginPrompt();
+    return;
+  }
+  state.joinStatus = "pending";
+  renderPage(false);
+  let stage = "canRunAsUser";
+  try {
+    if (!await canRunAsUser(event)) {
+      console.warn("[Join] canRunAsUser returned false. Stopped before POST /api/join.");
+      showJoinFallback(state.subredditName);
+      return;
+    }
+    stage = "POST /api/join";
+    const result = await apiPost(ApiEndpoint.Join, { cellId, linkId });
+    if (result.type !== "joined") throw new Error("Unexpected response from the Join endpoint");
+    state.joinStatus = "joined";
+    if (result.memberCount !== null) state.memberCount = result.memberCount;
+  } catch (err) {
+    console.error(`[Join] ${stage} failed`, err instanceof Error ? err.message : err);
+    showJoinFallback(state.subredditName);
+    return;
+  } finally {
+    if (state.joinStatus === "pending") state.joinStatus = "ready";
+    renderPage(false);
+  }
+  showToast(`Joined r/${state.subredditName}`);
 }
 async function exitEditMode() {
   if (!state) return;
@@ -2041,6 +2408,9 @@ async function init() {
             currentPageIndex: 0,
             isEditMode: false,
             username: data.username,
+            subredditName: data.subredditName,
+            memberCount: data.memberCount,
+            joinStatus: "ready",
             isEditor: data.isEditor,
             isModerator: data.isModerator,
             isDirty: false,
@@ -2066,6 +2436,9 @@ async function init() {
       currentPageIndex: 0,
       isEditMode: false,
       username: data.username,
+      subredditName: data.subredditName,
+      memberCount: data.memberCount,
+      joinStatus: "ready",
       isEditor: data.isEditor,
       isModerator: data.isModerator,
       isDirty: false,

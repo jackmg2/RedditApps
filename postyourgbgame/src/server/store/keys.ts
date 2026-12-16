@@ -1,8 +1,15 @@
 /** Redis key helpers (spec §5). Every key is namespaced with `hb:`. */
 export const key = {
   romBin: (romId: string) => `hb:rom:${romId}:bin`,
+  romBinTail: (romId: string) => `hb:rom:${romId}:tail`,
+  uploadPart: (postId: string, index: number) =>
+    `hb:draft:${postId}:part:${index}`,
+  prefixReceipt: (romId: string, userId: string, token: string) =>
+    `hb:verify:${romId}:${userId}:${token}`,
   romMeta: (romId: string) => `hb:rom:${romId}:meta`,
   romCover: (romId: string) => `hb:rom:${romId}:cover`,
+  romAnimation: (romId: string) => `hb:rom:${romId}:animation`,
+  romAnimationTail: (romId: string) => `hb:rom:${romId}:animation:tail`,
   /** zset userId → last save time; who has a battery save for this ROM. */
   romSavers: (romId: string) => `hb:rom:${romId}:savers`,
   /** postId → romId; claimed once per post, which makes the ROM immutable. */

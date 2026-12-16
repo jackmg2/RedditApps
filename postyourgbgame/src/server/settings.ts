@@ -15,6 +15,10 @@ Uploads are checked automatically and reviewed by moderators. Infringing uploads
 
 By continuing you confirm that you are the author of this ROM, or you have the author's permission to publish it here, and that it does not contain copyrighted code or assets you don't have rights to.`
 
+const patchContentWarning = `Upload the unmodified original ROM and your BPS patch. The app stores the patched game and checks each player’s copy of the original before play.
+
+Only publish a patch you created or have permission to use. By continuing, you confirm that you have permission to upload these files and to share the resulting patched game here. Follow the community and Reddit rules.`
+
 export const settingRanges = {
   maxRomSizeKB: {min: 32, max: 4096, fallback: 1024},
   maxRomsPerUser: {min: 1, max: 100, fallback: 10},
@@ -43,6 +47,7 @@ export type AppSettings = {
   maxRomsPerUser: number
   extraBlockedTitles: string
   extraBlockedHashes: string
+  requireOriginalRom: boolean
   blockCommercialRoms: boolean
   contentWarningText: string
   wikiPage: string
@@ -68,7 +73,9 @@ function str(value: unknown): string {
 /** Reads every subreddit setting, applying defaults and range clamps. */
 export async function getAppSettings(): Promise<AppSettings> {
   const all = await settings.getAll<{[key: string]: unknown}>()
+  const requireOriginalRom = bool(all.requireOriginalRom, false)
   return {
+    requireOriginalRom,
     allowEveryone: bool(all.allowEveryone, false),
     allowedUsernames: str(all.allowedUsernames),
     maxRomSizeKB: clampInt(all.maxRomSizeKB, settingRanges.maxRomSizeKB),
@@ -77,7 +84,8 @@ export async function getAppSettings(): Promise<AppSettings> {
     extraBlockedHashes: str(all.extraBlockedHashes),
     blockCommercialRoms: bool(all.blockCommercialRoms, true),
     contentWarningText:
-      str(all.contentWarningText).trim() || defaultContentWarning,
+      str(all.contentWarningText).trim() ||
+      (requireOriginalRom ? patchContentWarning : defaultContentWarning),
     wikiPage: wikiPageError(all.wikiPage)
       ? defaultWikiPage
       : str(all.wikiPage).trim(),

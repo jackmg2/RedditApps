@@ -1,6 +1,10 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
   "name": "ayeayecalendar",
+  "permissions": {
+    "reddit": true,
+    "redis": true
+  },
   "marketingAssets": {
     "icon": "assets/calendar.png"
   },
@@ -17,6 +21,16 @@
     "dir": "dist/server",
     "entry": "index.js"
   },
+  "settings": {
+    "subreddit": {
+      "updateNotifications": {
+        "type": "boolean",
+        "label": "Notify moderators when updates are available",
+        "helpText": "Send one modmail per new release with the changes and a link to update this app. Turn this off to stop notifications.",
+        "defaultValue": true
+      }
+    }
+  },
   "menu": {
     "items": [
       {
@@ -32,8 +46,16 @@
     "post-create": "/internal/form/post-create"
   },
   "triggers": {
+    "onAppInstall": "/internal/triggers/on-app-install",
     "onModAction": "/internal/triggers/on-mod-action",
     "onAppUpgrade": "/internal/triggers/on-app-upgrade"
+  },
+  "scheduler": {
+    "tasks": {
+      "checkForUpdates": {
+        "endpoint": "/internal/scheduler/check-for-updates"
+      }
+    }
   },
   "scripts": {
     "dev": "node --experimental-strip-types ./tools/build.ts --watch",

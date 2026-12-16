@@ -2,12 +2,15 @@ import type {IncomingMessage, ServerResponse} from 'node:http'
 import {Internal} from '../shared/api.ts'
 import {ApiError, writeJson} from './http.ts'
 import {
+  routeAnimation,
   routeGetRom,
   routeGetSave,
   routePutSave,
   routeRomMeta,
   routeUpload,
   routeUploadConfig,
+  routeUploadPart,
+  routeVerify,
 } from './routes/api.ts'
 import {
   onFormBlocklist,
@@ -23,6 +26,10 @@ import {
   onValidateMaxRomsPerUser,
   onValidateWikiPage,
 } from './routes/internal.ts'
+import {
+  checkForUpdates,
+  ensureUpdateSchedule,
+} from './toolkit/updateNotifier.ts'
 
 type Handler = (
   req: IncomingMessage,
@@ -57,6 +64,11 @@ const routes: Route[] = [
   },
   {
     method: 'GET',
+    path: new RegExp(`^/api/rom/${t3}/animation$`),
+    handler: (_, [id]) => routeAnimation(id ?? ''),
+  },
+  {
+    method: 'GET',
     path: new RegExp(`^/api/rom/${t3}$`),
     handler: (_, [id]) => routeGetRom(id ?? ''),
   },
@@ -69,6 +81,16 @@ const routes: Route[] = [
     method: 'PUT',
     path: new RegExp(`^/api/rom/${t3}/save$`),
     handler: (req, [id]) => routePutSave(id ?? '', req),
+  },
+  {
+    method: 'POST',
+    path: new RegExp(`^/api/rom/${t3}/upload/part$`),
+    handler: (req, [id]) => routeUploadPart(id ?? '', req),
+  },
+  {
+    method: 'POST',
+    path: new RegExp(`^/api/rom/${t3}/verify(/prefix)?$`),
+    handler: (req, [id, prefix]) => routeVerify(id ?? '', req, !!prefix),
   },
   // Devvit-invoked.
   {
@@ -103,8 +125,21 @@ const routes: Route[] = [
   },
   {
     method: 'POST',
+    path: exact(Internal.TriggerAppInstall),
+    handler: ensureUpdateSchedule,
+  },
+  {
+    method: 'POST',
     path: exact(Internal.TriggerAppUpgrade),
-    handler: () => onSweepRemovedAppPosts(),
+    handler: async () => {
+      await ensureUpdateSchedule()
+      return onSweepRemovedAppPosts()
+    },
+  },
+  {
+    method: 'POST',
+    path: exact(Internal.SchedulerCheckForUpdates),
+    handler: () => checkForUpdates('PostYourGBGame'),
   },
   {
     method: 'POST',
